@@ -1,0 +1,33 @@
+<resources>
+    <string name="app_name">ALO Gateway</string>
+    <string name="gateway_subtitle">ALO Labs Central SMS &amp; Comms Node</string>
+
+    <!-- Navigation -->
+    <string name="nav_overview">Overview</string>
+    <string name="nav_calls">Calls</string>
+    <string name="nav_queue">Queue</string>
+    <string name="nav_sims">SIMs</string>
+    <string name="nav_console">Projects</string>
+    <string name="nav_settings">Security</string>
+
+    <!-- Gateway Controls -->
+    <string name="action_start_gateway">Start Gateway</string>
+    <string name="action_pause_gateway">Pause Gateway</string>
+    <string name="action_stop_gateway">Stop Gateway</string>
+    <string name="action_poll_now">Poll Jobs Now</string>
+    <string name="action_send_heartbeat">Send Heartbeat</string>
+    <string name="action_enroll_device">Enroll Device</string>
+    <string name="action_rotate_token">Rotate Device Token</string>
+    <string name="action_revoke_device">Revoke Enrollment</string>
+    <string name="action_grant_permissions">Grant Permissions</string>
+
+    <!-- Notification Channel -->
+    <string name="notif_channel_id">alo_gateway_sync</string>
+    <string name="notif_channel_name">SMS Gateway Relay</string>
+    <string name="notif_channel_desc">Persistent status for ALO Labs SMS job polling and carrier delivery reporting.</string>
+
+    <!-- Validation & Errors -->
+    <string name="error_invalid_url">Enter a valid HTTPS URL (e.g., https://alolabs.net).</string>
+    <string name="error_empty_enrollment_code">Enter the enrollment token from ALO Labs Admin.</string>
+    <string name="error_missing_sms_permission">SMS and Phone State permissions are required to dispatch via SIM.</string>
+</resources>

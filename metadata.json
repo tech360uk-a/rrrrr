@@ -1,0 +1,6 @@
+{
+  "name": "ALO Gateway",
+  "description": "ALO Labs Android SMS Gateway and Communication Hub node for secure device enrollment, SIM telemetry, SMS dispatch, and real-time delivery reporting.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

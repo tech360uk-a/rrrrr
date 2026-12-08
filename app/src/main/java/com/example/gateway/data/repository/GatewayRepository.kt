@@ -1,0 +1,1222 @@
+package com.example.gateway.data.repository
+
+import android.os.Build
+import com.example.BuildConfig
+import com.example.gateway.alore.AiCompletionResult
+import com.example.gateway.alore.AloReEngine
+import com.example.gateway.alore.FreeAiGatewayClient
+import com.example.gateway.calling.domain.AloCallingEngine
+import com.example.gateway.data.local.AiGatewayEntity
+import com.example.gateway.data.local.AloGatewayDatabase
+import com.example.gateway.data.local.AuditLogEntity
+import com.example.gateway.data.local.AuditSeverity
+import com.example.gateway.data.local.BlueprintAnalysisEntity
+import com.example.gateway.data.local.InboundSmsEntity
+import com.example.gateway.data.local.SimConfigEntity
+import com.example.gateway.data.local.SmsJobEntity
+import com.example.gateway.data.local.SmsJobStatus
+import com.example.gateway.data.local.SmsLogEntity
+import com.example.gateway.data.local.WebhookDeliveryEntity
+import com.example.gateway.data.local.WebhookEndpointEntity
+import com.example.gateway.data.remote.AloNetworkClient
+import com.example.gateway.data.remote.EnrollDeviceRequest
+import com.example.gateway.data.remote.HeartbeatRequest
+import com.example.gateway.data.remote.InboundSmsPayload
+import com.example.gateway.data.remote.PublicApiResponse
+import com.example.gateway.data.remote.PublicHealthResponse
+import com.example.gateway.data.remote.ReportJobStatusRequest
+import com.example.gateway.data.remote.RevokeDeviceRequest
+import com.example.gateway.data.remote.RotateTokenRequest
+import com.example.gateway.data.remote.SendEmailApiRequest
+import com.example.gateway.data.remote.SendOtpApiRequest
+import com.example.gateway.data.remote.SendSmsApiRequest
+import com.example.gateway.data.remote.UsageSummaryResponse
+import com.example.gateway.data.remote.VerifyOtpApiRequest
+import com.example.gateway.otp.OtpVerifyResult
+import com.example.gateway.otp.ZeroCostOtpDispatchResult
+import com.example.gateway.otp.ZeroCostOtpRouter
+import com.example.gateway.security.E2eeCipher
+import com.example.gateway.security.EnrollmentStatus
+import com.example.gateway.security.GatewayConfig
+import com.example.gateway.security.GatewayPreferencesStore
+import com.example.gateway.security.KeystoreCryptoManager
+import com.example.gateway.server.LocalHttpGatewayServer
+import com.example.gateway.sms.SmsDispatcher
+import com.example.gateway.sms.SmsSegmentCalculator
+import com.example.gateway.telemetry.DeviceTelemetryCollector
+import com.example.gateway.telemetry.DeviceTelemetrySnapshot
+import com.example.gateway.webhook.WebhookDispatcher
+import com.example.gateway.webhook.WebhookEventTypes
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.UUID
+
+sealed class OperationOutcome<out T> {
+    data class Success<T>(val data: T, val message: String) : OperationOutcome<T>()
+    data class Failure(val message: String, val httpCode: Int? = null) : OperationOutcome<Nothing>()
+}
+
+data class NodeRegistrationResult(
+    val deviceId: String,
+    val deviceToken: String,
+    val apiSecretKey: String,
+    val crmSynced: Boolean,
+    val crmSyncNote: String
+)
+
+class GatewayRepository(
+    val database: AloGatewayDatabase,
+    private val networkClient: AloNetworkClient,
+    val prefsStore: GatewayPreferencesStore,
+    private val crypto: KeystoreCryptoManager,
+    private val telemetryCollector: DeviceTelemetryCollector,
+    private val smsDispatcher: SmsDispatcher,
+    private val webhookDispatcher: WebhookDispatcher,
+    private val localHttpServer: LocalHttpGatewayServer,
+    private val zeroCostOtpRouter: ZeroCostOtpRouter,
+    private val aloReEngine: AloReEngine,
+    private val freeAiGatewayClient: FreeAiGatewayClient
+) {
+    private val dispatchMutex = Mutex()
+    val configFlow: Flow<GatewayConfig> = prefsStore.configFlow
+    val recentJobsFlow: Flow<List<SmsJobEntity>> = database.smsJobDao().observeRecentJobs()
+    val recentInboundFlow: Flow<List<InboundSmsEntity>> = database.inboundSmsDao().observeRecentInbound()
+    val simConfigsFlow: Flow<List<SimConfigEntity>> = database.simConfigDao().observeSimConfigs()
+    val auditLogsFlow: Flow<List<AuditLogEntity>> = database.auditLogDao().observeRecentLogs()
+    val queueDepthFlow: Flow<Int> = database.smsJobDao().observeQueueDepth()
+    val pendingDispatchJobsFlow: Flow<List<SmsJobEntity>> = database.smsJobDao().observePendingDispatchJobs()
+    val webhookEndpointsFlow: Flow<List<WebhookEndpointEntity>> = database.webhookDao().observeEndpoints()
+    val webhookDeliveriesFlow: Flow<List<WebhookDeliveryEntity>> = database.webhookDao().observeRecentDeliveries()
+    val senderChannelsFlow = database.senderChannelDao().observeAll()
+    val otpRecordsFlow = database.otpRecordDao().observeRecent()
+    val aiGatewaysFlow = database.aiGatewayDao().observeAll()
+    val blueprintsFlow = database.blueprintAnalysisDao().observeAll()
+    val smsLogsFlow: Flow<List<SmsLogEntity>> = database.smsLogDao().observeAllLogs()
+
+    fun observeSuccessToday(): Flow<Int> = database.smsJobDao().observeSuccessCountSince(startOfDayMillis())
+    fun observeDeliveredToday(): Flow<Int> = database.smsJobDao().observeDeliveredCountSince(startOfDayMillis())
+    fun observeFailedToday(): Flow<Int> = database.smsJobDao().observeFailedCountSince(startOfDayMillis())
+
+    suspend fun refreshTelemetry(): DeviceTelemetrySnapshot {
+        val config = prefsStore.configFlow.first()
+        networkClient.updateBaseUrl(config.serverBaseUrl)
+        prefsStore.ensureDeviceId()
+        return telemetryCollector.captureAndSyncSimConfigs()
+    }
+
+    suspend fun enrollDevice(
+        enrollmentToken: String,
+        serverBaseUrl: String,
+        deviceName: String
+    ): OperationOutcome<String> {
+        val cleanUrl = serverBaseUrl.trim().trimEnd('/')
+        if (!cleanUrl.startsWith("https://")) {
+            return OperationOutcome.Failure("Server URL must use HTTPS (e.g., https://alolabs.net).")
+        }
+        if (enrollmentToken.isBlank()) {
+            return OperationOutcome.Failure("Enrollment token cannot be empty.")
+        }
+
+        networkClient.updateBaseUrl(cleanUrl)
+        val deviceId = prefsStore.ensureDeviceId()
+        val snapshot = telemetryCollector.captureAndSyncSimConfigs()
+        val simConfigs = database.simConfigDao().getAllSync()
+        val requestId = UUID.randomUUID().toString()
+
+        return runCatching {
+            val response = networkClient.api.enrollDevice(
+                requestId = requestId,
+                body = EnrollDeviceRequest(
+                    enrollmentToken = enrollmentToken.trim(),
+                    deviceId = deviceId,
+                    deviceName = deviceName.ifBlank { "${Build.MANUFACTURER} ${Build.MODEL}" },
+                    model = Build.MODEL,
+                    manufacturer = Build.MANUFACTURER,
+                    androidVersion = Build.VERSION.RELEASE ?: "14",
+                    appVersion = BuildConfig.VERSION_NAME,
+                    sims = telemetryCollector.toDtoList(snapshot, simConfigs)
+                )
+            )
+
+            val body = response.body()
+            if (response.isSuccessful && body != null && body.ok && !body.deviceToken.isNullOrBlank()) {
+                val resolvedDeviceId = body.deviceId ?: deviceId
+                prefsStore.saveEnrollmentCredentials(
+                    deviceId = resolvedDeviceId,
+                    organizationId = body.organizationId.orEmpty(),
+                    deviceToken = body.deviceToken,
+                    deviceSecret = body.deviceSecret.orEmpty(),
+                    expiresAt = body.tokenExpiresAt ?: 0L,
+                    status = EnrollmentStatus.ACTIVE
+                )
+                body.policy?.let { policy ->
+                    val current = prefsStore.configFlow.first()
+                    prefsStore.updateServerSettings(
+                        baseUrl = cleanUrl,
+                        deviceName = deviceName.ifBlank { current.deviceName },
+                        pollIntervalSec = policy.pollingIntervalSeconds ?: current.pollingIntervalSeconds,
+                        heartbeatIntervalSec = policy.heartbeatIntervalSeconds ?: current.heartbeatIntervalSeconds,
+                        maxPerMinute = policy.maxMessagesPerMinute ?: current.maxMessagesPerMinute,
+                        maxPerHour = policy.maxMessagesPerHour ?: current.maxMessagesPerHour,
+                        forwardInbound = current.forwardInboundSms
+                    )
+                }
+                logAudit(
+                    category = "ENROLLMENT",
+                    severity = AuditSeverity.INFO,
+                    title = "Device enrolled with ALO Labs",
+                    detail = "Device ID $resolvedDeviceId linked to $cleanUrl (org=${body.organizationId ?: "default"})."
+                )
+                OperationOutcome.Success(resolvedDeviceId, "Device enrolled securely.")
+            } else {
+                val errMsg = body?.error ?: body?.message ?: "HTTP ${response.code()} ${response.message()}"
+                logAudit("ENROLLMENT", AuditSeverity.ERROR, "Enrollment rejected", errMsg)
+                OperationOutcome.Failure("Enrollment failed: $errMsg", response.code())
+            }
+        }.getOrElse { ex ->
+            val msg = ex.message ?: "Network error contacting $cleanUrl"
+            logAudit("ENROLLMENT", AuditSeverity.ERROR, "Enrollment connection error", msg)
+            OperationOutcome.Failure("Could not reach $cleanUrl: $msg")
+        }
+    }
+
+    /**
+     * Registers this Android phone as an ALO CRM gateway node by generating a unique Device ID
+     * and 256-bit API secret key encrypted in Android Keystore, then attempting an authenticated
+     * registration heartbeat with the central ALO CRM endpoint.
+     */
+    suspend fun registerGatewayNode(
+        serverBaseUrl: String,
+        deviceName: String,
+        organizationId: String = "ALO_CRM",
+        regenerateDeviceId: Boolean = false
+    ): OperationOutcome<NodeRegistrationResult> {
+        val cleanUrl = serverBaseUrl.trim().trimEnd('/')
+        if (!cleanUrl.startsWith("https://")) {
+            return OperationOutcome.Failure("ALO CRM endpoint must start with https://.")
+        }
+        val cleanName = deviceName.trim().ifBlank { "${Build.MANUFACTURER} ${Build.MODEL}" }
+        val (deviceId, nodeToken, apiSecret) = prefsStore.generateAndStoreNodeCredentials(
+            serverBaseUrl = cleanUrl,
+            deviceName = cleanName,
+            organizationId = organizationId,
+            regenerateDeviceId = regenerateDeviceId
+        )
+
+        networkClient.updateBaseUrl(cleanUrl)
+        val snapshot = telemetryCollector.captureAndSyncSimConfigs()
+        val simConfigs = database.simConfigDao().getAllSync()
+        val now = System.currentTimeMillis()
+        val signature = crypto.computeHmacSha256(apiSecret, "$deviceId:$now:heartbeat")
+
+        var crmSynced = false
+        var crmNote = "Saved in Keystore (ALO CRM offline/unpaired yet)"
+        runCatching {
+            val response = networkClient.api.sendHeartbeat(
+                bearerToken = "Bearer $nodeToken",
+                deviceId = deviceId,
+                timestamp = now.toString(),
+                signature = signature,
+                requestId = UUID.randomUUID().toString(),
+                body = HeartbeatRequest(
+                    deviceId = deviceId,
+                    status = EnrollmentStatus.ACTIVE.name,
+                    batteryPercent = snapshot.batteryPercent,
+                    isCharging = snapshot.isCharging,
+                    networkType = snapshot.networkType,
+                    signalDbm = snapshot.primarySignalDbm,
+                    queueDepth = database.smsJobDao().observeQueueDepth().first(),
+                    activeSimCount = simConfigs.count { it.isEnabled },
+                    rateLimitPerMinute = prefsStore.configFlow.first().maxMessagesPerMinute,
+                    sims = telemetryCollector.toDtoList(snapshot, simConfigs),
+                    timestamp = now
+                )
+            )
+            if (response.isSuccessful && response.body()?.ok == true) {
+                crmSynced = true
+                crmNote = "Authenticated & synced with $cleanUrl"
+                prefsStore.recordHeartbeatResult(true, null)
+            } else {
+                crmNote = "Generated locally • CRM returned HTTP ${response.code()} (copy Device ID + Secret to CRM)"
+                prefsStore.recordHeartbeatResult(false, "HTTP ${response.code()}")
+            }
+        }.onFailure { ex ->
+            crmNote = "Generated locally • CRM unreachable (${ex.message ?: "offline"})"
+            prefsStore.recordHeartbeatResult(false, ex.message)
+        }
+
+        logAudit(
+            category = "REGISTRATION",
+            severity = AuditSeverity.INFO,
+            title = "Gateway node registered ($deviceId)",
+            detail = "Keystore API secret ${crypto.maskCredential(apiSecret)} generated • $crmNote"
+        )
+        return OperationOutcome.Success(
+            data = NodeRegistrationResult(
+                deviceId = deviceId,
+                deviceToken = nodeToken,
+                apiSecretKey = apiSecret,
+                crmSynced = crmSynced,
+                crmSyncNote = crmNote
+            ),
+            message = "Device ID & API Secret Key generated. $crmNote"
+        )
+    }
+
+    suspend fun getDecryptedNodeCredentials(): Pair<String, String>? {
+        val config = prefsStore.configFlow.first()
+        val secret = prefsStore.getDecryptedDeviceSecret()
+        if (config.deviceId.isBlank() || secret.isBlank()) return null
+        return config.deviceId to secret
+    }
+
+    suspend fun rotateDeviceToken(): OperationOutcome<String> {
+        val config = prefsStore.configFlow.first()
+        val token = prefsStore.getDecryptedDeviceToken()
+        if (token.isBlank()) {
+            return OperationOutcome.Failure("Device is not enrolled.")
+        }
+        networkClient.updateBaseUrl(config.serverBaseUrl)
+        return runCatching {
+            val response = networkClient.api.rotateDeviceToken(
+                bearerToken = "Bearer $token",
+                deviceId = config.deviceId,
+                requestId = UUID.randomUUID().toString(),
+                body = RotateTokenRequest(deviceId = config.deviceId)
+            )
+            val body = response.body()
+            if (response.isSuccessful && body != null && body.ok && !body.deviceToken.isNullOrBlank()) {
+                prefsStore.updateRotatedToken(
+                    deviceToken = body.deviceToken,
+                    deviceSecret = body.deviceSecret.orEmpty(),
+                    expiresAt = body.tokenExpiresAt ?: 0L
+                )
+                logAudit("TOKEN", AuditSeverity.INFO, "Device token rotated", "New credential fingerprint stored in Keystore.")
+                OperationOutcome.Success(body.deviceToken, "Device token rotated.")
+            } else {
+                val err = body?.message ?: "HTTP ${response.code()}"
+                logAudit("TOKEN", AuditSeverity.ERROR, "Token rotation failed", err)
+                OperationOutcome.Failure("Token rotation failed: $err", response.code())
+            }
+        }.getOrElse { ex ->
+            logAudit("TOKEN", AuditSeverity.ERROR, "Token rotation error", ex.message ?: "Unknown")
+            OperationOutcome.Failure("Network error: ${ex.message}")
+        }
+    }
+
+    suspend fun revokeDevice(): OperationOutcome<Unit> {
+        val config = prefsStore.configFlow.first()
+        val token = prefsStore.getDecryptedDeviceToken()
+        networkClient.updateBaseUrl(config.serverBaseUrl)
+
+        var serverNotice = ""
+        if (token.isNotBlank()) {
+            runCatching {
+                val res = networkClient.api.revokeDevice(
+                    bearerToken = "Bearer $token",
+                    deviceId = config.deviceId,
+                    requestId = UUID.randomUUID().toString(),
+                    body = RevokeDeviceRequest(deviceId = config.deviceId)
+                )
+                if (!res.isSuccessful) {
+                    serverNotice = " (Server returned HTTP ${res.code()}; local key wiped)"
+                }
+            }.onFailure {
+                serverNotice = " (Offline; local key wiped)"
+            }
+        }
+        prefsStore.clearEnrollmentCredentials(EnrollmentStatus.REVOKED)
+        logAudit("SECURITY", AuditSeverity.WARN, "Device enrollment revoked", "Encrypted credentials wiped$serverNotice.")
+        return OperationOutcome.Success(Unit, "Device enrollment revoked$serverNotice.")
+    }
+
+    suspend fun sendHeartbeat(): OperationOutcome<Int> {
+        val config = prefsStore.configFlow.first()
+        val token = prefsStore.getDecryptedDeviceToken()
+        if (token.isBlank()) {
+            prefsStore.recordHeartbeatResult(false, "Device not enrolled")
+            return OperationOutcome.Failure("Device not enrolled.")
+        }
+        networkClient.updateBaseUrl(config.serverBaseUrl)
+        val snapshot = telemetryCollector.captureAndSyncSimConfigs()
+        val simConfigs = database.simConfigDao().getAllSync()
+        val queueDepth = database.smsJobDao().observeQueueDepth().first()
+        val now = System.currentTimeMillis()
+        val secret = prefsStore.getDecryptedDeviceSecret()
+        val signature = crypto.computeHmacSha256(secret, "${config.deviceId}:$now:heartbeat")
+
+        return runCatching {
+            val response = networkClient.api.sendHeartbeat(
+                bearerToken = "Bearer $token",
+                deviceId = config.deviceId,
+                timestamp = now.toString(),
+                signature = signature,
+                requestId = UUID.randomUUID().toString(),
+                body = HeartbeatRequest(
+                    deviceId = config.deviceId,
+                    status = config.enrollmentStatus.name,
+                    batteryPercent = snapshot.batteryPercent,
+                    isCharging = snapshot.isCharging,
+                    networkType = snapshot.networkType,
+                    signalDbm = snapshot.primarySignalDbm,
+                    queueDepth = queueDepth,
+                    activeSimCount = simConfigs.count { it.isEnabled },
+                    rateLimitPerMinute = config.maxMessagesPerMinute,
+                    sims = telemetryCollector.toDtoList(snapshot, simConfigs),
+                    timestamp = now
+                )
+            )
+            val body = response.body()
+            if (response.isSuccessful && body != null && body.ok) {
+                prefsStore.recordHeartbeatResult(true, null)
+                when (body.status?.uppercase()) {
+                    "SUSPENDED" -> {
+                        prefsStore.updateEnrollmentStatus(EnrollmentStatus.SUSPENDED)
+                        prefsStore.updateGatewayRunning(false)
+                        logAudit("SECURITY", AuditSeverity.WARN, "Device suspended by Super Admin", body.message ?: "Remote suspension")
+                    }
+                    "REVOKED" -> {
+                        prefsStore.clearEnrollmentCredentials(EnrollmentStatus.REVOKED)
+                        logAudit("SECURITY", AuditSeverity.ERROR, "Device revoked by Super Admin", body.message ?: "Remote revocation")
+                    }
+                    "ACTIVE" -> {
+                        if (config.enrollmentStatus == EnrollmentStatus.SUSPENDED) {
+                            prefsStore.updateEnrollmentStatus(EnrollmentStatus.ACTIVE)
+                        }
+                    }
+                }
+                OperationOutcome.Success(body.pendingJobsCount ?: 0, "Heartbeat acknowledged.")
+            } else {
+                val err = body?.message ?: "HTTP ${response.code()}"
+                prefsStore.recordHeartbeatResult(false, err)
+                OperationOutcome.Failure("Heartbeat rejected: $err", response.code())
+            }
+        }.getOrElse { ex ->
+            val err = ex.message ?: "Connection failed"
+            prefsStore.recordHeartbeatResult(false, err)
+            OperationOutcome.Failure("Heartbeat failed: $err")
+        }
+    }
+
+    suspend fun pollAndProcessJobs(): OperationOutcome<Int> {
+        val config = prefsStore.configFlow.first()
+        networkClient.updateBaseUrl(config.serverBaseUrl)
+        val token = prefsStore.getDecryptedDeviceToken()
+        var fetchedCount = 0
+
+        if (token.isNotBlank() && config.enrollmentStatus == EnrollmentStatus.ACTIVE) {
+            runCatching {
+                val pollRes = networkClient.api.pollJobs(
+                    bearerToken = "Bearer $token",
+                    deviceId = config.deviceId,
+                    requestId = UUID.randomUUID().toString(),
+                    deviceIdQuery = config.deviceId,
+                    limit = 10
+                )
+                val pollBody = pollRes.body()
+                if (pollRes.isSuccessful && pollBody != null && pollBody.ok) {
+                    fetchedCount = pollBody.jobs.size
+                    for (remote in pollBody.jobs) {
+                        val segmentInfo = SmsSegmentCalculator.analyze(remote.message)
+                        val idempotency = remote.idempotencyKey?.takeIf { it.isNotBlank() } ?: "remote:${remote.jobId}"
+                        val job = SmsJobEntity(
+                            id = remote.jobId,
+                            remoteJobId = remote.jobId,
+                            idempotencyKey = idempotency,
+                            recipient = remote.to,
+                            body = remote.message,
+                            simSubscriptionId = remote.subscriptionId,
+                            simSlotIndex = remote.simSlot,
+                            segmentCount = segmentInfo.segmentCount.coerceAtLeast(1),
+                            isUnicode = segmentInfo.isUnicode,
+                            priority = remote.priority ?: 5,
+                            status = SmsJobStatus.ACCEPTED.name,
+                            maxRetries = remote.maxRetries ?: 3,
+                            scheduledAt = remote.scheduledAt,
+                            campaignId = remote.campaignId
+                        )
+                        val inserted = database.smsJobDao().insertIfAbsent(job)
+                        if (inserted != -1L) {
+                            syncJobStatusIfRemote(job.id)
+                        }
+                    }
+                    if (fetchedCount > 0) {
+                        logAudit("DISPATCH", AuditSeverity.INFO, "Polled $fetchedCount SMS job(s)", "Inserted into local persistent queue.")
+                    }
+                }
+            }.onFailure { ex ->
+                logAudit("DISPATCH", AuditSeverity.WARN, "Job poll error", ex.message ?: "Network unavailable")
+            }
+        }
+
+        // Dispatch pending local & retryable jobs under mutex
+        val dispatched = dispatchPendingFromDatabaseLocked()
+
+        // Retry any unsynced remote status reports & inbound SMS
+        syncAllPendingRemoteReports()
+        forwardPendingInboundSms()
+
+        return OperationOutcome.Success(fetchedCount + dispatched, "Processed $fetchedCount polled / $dispatched dispatched.")
+    }
+
+    /**
+     * Called reactively by SmsGatewayService whenever the local `sms_jobs` table changes,
+     * dispatching due QUEUED/ACCEPTED tasks via SmsManager and reporting status back to ALO CRM.
+     */
+    suspend fun dispatchPendingFromDatabaseLocked(): Int = dispatchMutex.withLock {
+        val now = System.currentTimeMillis()
+        val pending = database.smsJobDao().getPendingDispatchJobs()
+            .filter { it.scheduledAt == null || it.scheduledAt <= now }
+        val retries = database.smsJobDao().getRetryableFailedJobs(now)
+
+        var dispatched = 0
+        for (job in (pending + retries).distinctBy { it.id }) {
+            val status = smsDispatcher.dispatchJob(job)
+            if (status == SmsJobStatus.SUBMITTED) {
+                dispatched++
+            }
+            syncJobStatusIfRemote(job.id)
+        }
+        dispatched
+    }
+
+    suspend fun enqueuePendingSmsTask(
+        recipient: String,
+        body: String,
+        simSubscriptionId: Int?
+    ): OperationOutcome<SmsJobEntity> {
+        if (!SmsSegmentCalculator.isValidPhoneNumber(recipient)) {
+            return OperationOutcome.Failure("Enter a valid phone number in international format (e.g. +8801711000000).")
+        }
+        if (body.isBlank()) {
+            return OperationOutcome.Failure("Message body cannot be empty.")
+        }
+        val segmentInfo = SmsSegmentCalculator.analyze(body)
+        val jobId = "task-${UUID.randomUUID().toString().take(12)}"
+        val job = SmsJobEntity(
+            id = jobId,
+            remoteJobId = jobId,
+            idempotencyKey = "db:$jobId",
+            recipient = SmsSegmentCalculator.normalizePhoneNumber(recipient),
+            body = body,
+            simSubscriptionId = simSubscriptionId,
+            simSlotIndex = null,
+            segmentCount = segmentInfo.segmentCount.coerceAtLeast(1),
+            isUnicode = segmentInfo.isUnicode,
+            priority = 1,
+            status = SmsJobStatus.QUEUED.name,
+            direction = "DB_WATCHER"
+        )
+        database.smsJobDao().upsert(job)
+        database.smsLogDao().insertLog(
+            SmsLogEntity(
+                id = job.id,
+                messageBody = job.body,
+                timestamp = job.acceptedAt,
+                recipient = job.recipient,
+                deliveryStatus = "PENDING",
+                direction = "OUTBOUND",
+                simSubscriptionId = job.simSubscriptionId
+            )
+        )
+        logAudit(
+            category = "QUEUE",
+            severity = AuditSeverity.INFO,
+            title = "Pending SMS task inserted",
+            detail = "Queued $jobId for background DB watcher -> SmsManager (${job.recipient})."
+        )
+        val isRunning = prefsStore.configFlow.first().isGatewayRunning
+        val msg = if (isRunning) {
+            "Task queued in local DB; background service is dispatching it now."
+        } else {
+            "Task saved as QUEUED in local DB. Start Gateway Service to watch and dispatch automatically."
+        }
+        return OperationOutcome.Success(job, msg)
+    }
+
+    suspend fun enqueueLocalTestSms(
+        recipient: String,
+        body: String,
+        simSubscriptionId: Int?
+    ): OperationOutcome<SmsJobEntity> {
+        if (!SmsSegmentCalculator.isValidPhoneNumber(recipient)) {
+            return OperationOutcome.Failure("Enter a valid phone number in international format (e.g. +15551234567).")
+        }
+        if (body.isBlank()) {
+            return OperationOutcome.Failure("Message body cannot be empty.")
+        }
+        val segmentInfo = SmsSegmentCalculator.analyze(body)
+        val jobId = "local-${UUID.randomUUID().toString().take(12)}"
+        val job = SmsJobEntity(
+            id = jobId,
+            remoteJobId = null,
+            idempotencyKey = "local:$jobId",
+            recipient = SmsSegmentCalculator.normalizePhoneNumber(recipient),
+            body = body,
+            simSubscriptionId = simSubscriptionId,
+            simSlotIndex = null,
+            segmentCount = segmentInfo.segmentCount.coerceAtLeast(1),
+            isUnicode = segmentInfo.isUnicode,
+            priority = 1,
+            status = SmsJobStatus.ACCEPTED.name,
+            direction = "TEST"
+        )
+        database.smsJobDao().upsert(job)
+        val resultStatus = dispatchMutex.withLock { smsDispatcher.dispatchJob(job) }
+        val updated = database.smsJobDao().getById(jobId) ?: job
+        return if (resultStatus == SmsJobStatus.SUBMITTED) {
+            OperationOutcome.Success(updated, "Submitted to SIM modem; awaiting SENT and DELIVERED carrier callbacks.")
+        } else {
+            OperationOutcome.Failure(updated.errorMessage ?: "Dispatch status: ${resultStatus.displayLabel}")
+        }
+    }
+
+    suspend fun syncJobStatusIfRemote(jobId: String) {
+        val job = database.smsJobDao().getById(jobId) ?: return
+        val remoteId = job.remoteJobId
+            ?: if (job.direction == "DB_WATCHER") job.id else return
+        val config = prefsStore.configFlow.first()
+        val token = prefsStore.getDecryptedDeviceToken()
+        if (token.isBlank()) return
+
+        networkClient.updateBaseUrl(config.serverBaseUrl)
+        val now = System.currentTimeMillis()
+        val secret = prefsStore.getDecryptedDeviceSecret()
+        val statusEnum = SmsJobStatus.fromString(job.status)
+        val signature = crypto.computeHmacSha256(secret, "${config.deviceId}:$remoteId:${statusEnum.apiValue}:$now")
+
+        runCatching {
+            val res = networkClient.api.reportJobStatus(
+                jobId = remoteId,
+                bearerToken = "Bearer $token",
+                deviceId = config.deviceId,
+                timestamp = now.toString(),
+                signature = signature,
+                requestId = UUID.randomUUID().toString(),
+                body = ReportJobStatusRequest(
+                    deviceId = config.deviceId,
+                    jobId = remoteId,
+                    status = statusEnum.apiValue,
+                    segmentCount = job.segmentCount,
+                    simSubscriptionId = job.simSubscriptionId,
+                    errorCode = job.errorCode,
+                    errorMessage = job.errorMessage,
+                    timestamp = now,
+                    requestId = UUID.randomUUID().toString()
+                )
+            )
+            if (res.isSuccessful) {
+                database.smsJobDao().markSynced(jobId, true)
+            }
+        }
+    }
+
+    private suspend fun syncAllPendingRemoteReports() {
+        val unsynced = database.smsJobDao().getUnsyncedRemoteJobs()
+        for (job in unsynced) {
+            syncJobStatusIfRemote(job.id)
+        }
+    }
+
+    suspend fun processIncomingSms(prepared: com.example.gateway.sms.PreparedIncomingSms) {
+        val inbound = InboundSmsEntity(
+            id = prepared.messageId,
+            sender = prepared.normalizedSender,
+            body = prepared.body,
+            simSubscriptionId = prepared.simSubscriptionId,
+            simSlotIndex = prepared.simSlotIndex,
+            receivedAt = prepared.receivedAt,
+            syncedToServer = false
+        )
+        val insertedRow = database.inboundSmsDao().insert(inbound)
+        if (insertedRow == -1L) {
+            return
+        }
+        database.smsLogDao().insertLog(
+            SmsLogEntity(
+                id = prepared.messageId,
+                messageBody = prepared.body,
+                timestamp = prepared.receivedAt,
+                recipient = prepared.normalizedSender,
+                deliveryStatus = "RECEIVED",
+                direction = "INBOUND",
+                simSubscriptionId = prepared.simSubscriptionId,
+                updatedAt = prepared.receivedAt
+            )
+        )
+        val severity = if (prepared.classification == com.example.gateway.sms.InboundSmsClassification.OPT_OUT) {
+            AuditSeverity.WARN
+        } else {
+            AuditSeverity.INFO
+        }
+        logAudit(
+            category = "INBOUND",
+            severity = severity,
+            title = "Inbound SMS (${prepared.classification.name})",
+            detail = "From ${prepared.normalizedSender} (${prepared.segmentCount} seg, subId=${prepared.simSubscriptionId ?: "default"})"
+        )
+        emitInboundWebhookEvent(prepared)
+        forwardPendingInboundSms()
+    }
+
+    suspend fun emitInboundWebhookEvent(prepared: com.example.gateway.sms.PreparedIncomingSms) {
+        val config = prefsStore.configFlow.first()
+        val deviceId = prefsStore.ensureDeviceId()
+        val contentToSend = if (config.e2eeEnabled) {
+            val passphrase = prefsStore.getDecryptedE2eePassphrase()
+            if (passphrase.isNotBlank()) E2eeCipher.encrypt(prepared.body, passphrase) else prepared.body
+        } else {
+            prepared.body
+        }
+        webhookDispatcher.dispatchEvent(
+            eventType = WebhookEventTypes.MESSAGE_RECEIVED,
+            deviceId = deviceId,
+            data = mapOf(
+                "message_id" to prepared.messageId,
+                "from" to prepared.normalizedSender,
+                "content" to contentToSend,
+                "encrypted" to (config.e2eeEnabled && E2eeCipher.isEncryptedPayload(contentToSend)),
+                "classification" to prepared.classification.name.lowercase(),
+                "sim_subscription_id" to prepared.simSubscriptionId,
+                "sim_slot_index" to prepared.simSlotIndex,
+                "segment_count" to prepared.segmentCount,
+                "received_at" to prepared.receivedAt
+            )
+        )
+    }
+
+    suspend fun emitJobWebhookEvent(jobId: String) {
+        val job = database.smsJobDao().getById(jobId) ?: return
+        val status = SmsJobStatus.fromString(job.status)
+        val eventType = when (status) {
+            SmsJobStatus.SENT -> WebhookEventTypes.MESSAGE_SENT
+            SmsJobStatus.DELIVERED -> WebhookEventTypes.MESSAGE_DELIVERED
+            SmsJobStatus.FAILED -> WebhookEventTypes.MESSAGE_FAILED
+            else -> return
+        }
+        val deviceId = prefsStore.ensureDeviceId()
+        webhookDispatcher.dispatchEvent(
+            eventType = eventType,
+            deviceId = deviceId,
+            data = mapOf(
+                "message_id" to job.id,
+                "remote_job_id" to job.remoteJobId,
+                "to" to job.recipient,
+                "status" to status.apiValue,
+                "segment_count" to job.segmentCount,
+                "sim_subscription_id" to job.simSubscriptionId,
+                "error_code" to job.errorCode,
+                "error_message" to job.errorMessage,
+                "timestamp" to (job.deliveredAt ?: job.sentAt ?: System.currentTimeMillis())
+            )
+        )
+    }
+
+    suspend fun forwardPendingInboundSms() {
+        val config = prefsStore.configFlow.first()
+        if (!config.forwardInboundSms) return
+        val token = prefsStore.getDecryptedDeviceToken()
+        if (token.isBlank()) return
+
+        networkClient.updateBaseUrl(config.serverBaseUrl)
+        val pending = database.inboundSmsDao().getUnsyncedInbound()
+        for (sms in pending) {
+            runCatching {
+                val res = networkClient.api.forwardInboundSms(
+                    bearerToken = "Bearer $token",
+                    deviceId = config.deviceId,
+                    requestId = UUID.randomUUID().toString(),
+                    body = InboundSmsPayload(
+                        deviceId = config.deviceId,
+                        messageId = sms.id,
+                        from = sms.sender,
+                        body = sms.body,
+                        subscriptionId = sms.simSubscriptionId,
+                        slotIndex = sms.simSlotIndex,
+                        receivedAt = sms.receivedAt
+                    )
+                )
+                if (res.isSuccessful) {
+                    database.inboundSmsDao().updateSyncState(sms.id, true, null)
+                } else {
+                    database.inboundSmsDao().updateSyncState(sms.id, false, "HTTP ${res.code()}")
+                }
+            }.onFailure { ex ->
+                database.inboundSmsDao().updateSyncState(sms.id, false, ex.message)
+            }
+        }
+    }
+
+    // --- Public ALO Labs Communication API v1 Console Calls ---
+
+    suspend fun checkPublicHubHealth(): OperationOutcome<PublicHealthResponse> {
+        val config = prefsStore.configFlow.first()
+        networkClient.updateBaseUrl(config.serverBaseUrl)
+        val apiKey = prefsStore.getDecryptedPublicApiKey()
+        val auth = apiKey.takeIf { it.isNotBlank() }?.let { "Bearer $it" }
+        return runCatching {
+            val res = networkClient.api.checkPublicHealth(auth, UUID.randomUUID().toString())
+            val body = res.body()
+            if (res.isSuccessful && body != null) {
+                OperationOutcome.Success(body, "Connected to ${config.serverBaseUrl}")
+            } else {
+                OperationOutcome.Failure("HTTP ${res.code()} ${res.message()}", res.code())
+            }
+        }.getOrElse { ex ->
+            OperationOutcome.Failure(ex.message ?: "Unable to reach ${config.serverBaseUrl}")
+        }
+    }
+
+    suspend fun fetchPublicUsage(): OperationOutcome<UsageSummaryResponse> {
+        val config = prefsStore.configFlow.first()
+        val apiKey = prefsStore.getDecryptedPublicApiKey()
+        if (apiKey.isBlank()) return OperationOutcome.Failure("Configure an ALO Labs API Key first.")
+        networkClient.updateBaseUrl(config.serverBaseUrl)
+        return runCatching {
+            val res = networkClient.api.getPublicUsage("Bearer $apiKey", UUID.randomUUID().toString())
+            val body = res.body()
+            if (res.isSuccessful && body != null) {
+                OperationOutcome.Success(body, "Usage fetched.")
+            } else {
+                OperationOutcome.Failure(body?.error ?: "HTTP ${res.code()}", res.code())
+            }
+        }.getOrElse { ex ->
+            OperationOutcome.Failure(ex.message ?: "Request failed")
+        }
+    }
+
+    suspend fun dispatchPublicApiSms(to: String, message: String): OperationOutcome<PublicApiResponse> {
+        val config = prefsStore.configFlow.first()
+        val apiKey = prefsStore.getDecryptedPublicApiKey()
+        if (apiKey.isBlank()) return OperationOutcome.Failure("Configure an ALO Labs API Key first.")
+        networkClient.updateBaseUrl(config.serverBaseUrl)
+        return runCatching {
+            val res = networkClient.api.sendSmsViaPublicApi(
+                bearerApiKey = "Bearer $apiKey",
+                requestId = UUID.randomUUID().toString(),
+                body = SendSmsApiRequest(
+                    to = SmsSegmentCalculator.normalizePhoneNumber(to),
+                    message = message,
+                    idempotencyKey = UUID.randomUUID().toString(),
+                    preferredDeviceId = config.deviceId.takeIf { it.isNotBlank() }
+                )
+            )
+            val body = res.body()
+            if (res.isSuccessful && body != null) {
+                logAudit("API", AuditSeverity.INFO, "Public SMS API call", "messageId=${body.messageId}, status=${body.status}")
+                OperationOutcome.Success(body, body.message ?: "SMS request accepted.")
+            } else {
+                OperationOutcome.Failure(body?.error ?: "HTTP ${res.code()}", res.code())
+            }
+        }.getOrElse { ex ->
+            OperationOutcome.Failure(ex.message ?: "Request failed")
+        }
+    }
+
+    suspend fun dispatchPublicApiEmail(to: String, subject: String, text: String): OperationOutcome<PublicApiResponse> {
+        val config = prefsStore.configFlow.first()
+        val apiKey = prefsStore.getDecryptedPublicApiKey()
+        if (apiKey.isBlank()) return OperationOutcome.Failure("Configure an ALO Labs API Key first.")
+        networkClient.updateBaseUrl(config.serverBaseUrl)
+        return runCatching {
+            val res = networkClient.api.sendEmailViaPublicApi(
+                bearerApiKey = "Bearer $apiKey",
+                requestId = UUID.randomUUID().toString(),
+                body = SendEmailApiRequest(to = to.trim(), subject = subject.trim(), text = text)
+            )
+            val body = res.body()
+            if (res.isSuccessful && body != null) {
+                logAudit("API", AuditSeverity.INFO, "Public Email API call", "messageId=${body.messageId}, status=${body.status}")
+                OperationOutcome.Success(body, body.message ?: "Email request accepted.")
+            } else {
+                OperationOutcome.Failure(body?.error ?: "HTTP ${res.code()}", res.code())
+            }
+        }.getOrElse { ex ->
+            OperationOutcome.Failure(ex.message ?: "Request failed")
+        }
+    }
+
+    suspend fun sendPublicApiOtp(recipient: String, channel: String): OperationOutcome<PublicApiResponse> {
+        val config = prefsStore.configFlow.first()
+        val apiKey = prefsStore.getDecryptedPublicApiKey()
+        if (apiKey.isBlank()) return OperationOutcome.Failure("Configure an ALO Labs API Key first.")
+        networkClient.updateBaseUrl(config.serverBaseUrl)
+        return runCatching {
+            val res = networkClient.api.sendOtpViaPublicApi(
+                bearerApiKey = "Bearer $apiKey",
+                requestId = UUID.randomUUID().toString(),
+                body = SendOtpApiRequest(recipient = recipient.trim(), channel = channel)
+            )
+            val body = res.body()
+            if (res.isSuccessful && body != null) {
+                OperationOutcome.Success(body, body.message ?: "OTP sent via $channel.")
+            } else {
+                OperationOutcome.Failure(body?.error ?: "HTTP ${res.code()}", res.code())
+            }
+        }.getOrElse { ex ->
+            OperationOutcome.Failure(ex.message ?: "Request failed")
+        }
+    }
+
+    suspend fun verifyPublicApiOtp(recipient: String, code: String): OperationOutcome<PublicApiResponse> {
+        val config = prefsStore.configFlow.first()
+        val apiKey = prefsStore.getDecryptedPublicApiKey()
+        if (apiKey.isBlank()) return OperationOutcome.Failure("Configure an ALO Labs API Key first.")
+        networkClient.updateBaseUrl(config.serverBaseUrl)
+        return runCatching {
+            val res = networkClient.api.verifyOtpViaPublicApi(
+                bearerApiKey = "Bearer $apiKey",
+                requestId = UUID.randomUUID().toString(),
+                body = VerifyOtpApiRequest(recipient = recipient.trim(), code = code.trim())
+            )
+            val body = res.body()
+            if (res.isSuccessful && body != null) {
+                OperationOutcome.Success(body, if (body.verified == true) "OTP Verified" else "OTP Invalid")
+            } else {
+                OperationOutcome.Failure(body?.error ?: "HTTP ${res.code()}", res.code())
+            }
+        }.getOrElse { ex ->
+            OperationOutcome.Failure(ex.message ?: "Request failed")
+        }
+    }
+
+    suspend fun setSimEnabled(subscriptionId: Int, enabled: Boolean) {
+        database.simConfigDao().setSimEnabled(subscriptionId, enabled)
+        logAudit("SIM", AuditSeverity.INFO, "SIM slot ${if (enabled) "enabled" else "disabled"}", "subId=$subscriptionId")
+    }
+
+    suspend fun setSimLimit(subscriptionId: Int, limit: Int) {
+        database.simConfigDao().setSimLimit(subscriptionId, limit.coerceIn(1, 120))
+    }
+
+    suspend fun setPreferredSim(subscriptionId: Int) {
+        prefsStore.updatePreferredSim(subscriptionId)
+    }
+
+    suspend fun addWebhookEndpoint(
+        label: String,
+        url: String,
+        signingSecret: String
+    ): OperationOutcome<WebhookEndpointEntity> {
+        val cleanUrl = url.trim()
+        if (!cleanUrl.startsWith("https://")) {
+            return OperationOutcome.Failure("Webhook URL must use HTTPS (e.g., https://your-server.com/webhook).")
+        }
+        val endpoint = WebhookEndpointEntity(
+            id = "wh-${UUID.randomUUID().toString().take(10)}",
+            label = label.trim().ifBlank { "Custom Webhook" },
+            url = cleanUrl,
+            encryptedSigningSecret = crypto.encrypt(signingSecret.trim()),
+            isEnabled = true
+        )
+        database.webhookDao().upsertEndpoint(endpoint)
+        logAudit("WEBHOOK", AuditSeverity.INFO, "Webhook endpoint added", "${endpoint.label} -> $cleanUrl")
+        return OperationOutcome.Success(endpoint, "Webhook endpoint saved.")
+    }
+
+    suspend fun toggleWebhookEndpoint(id: String, enabled: Boolean) {
+        database.webhookDao().setEndpointEnabled(id, enabled)
+    }
+
+    suspend fun deleteWebhookEndpoint(id: String) {
+        database.webhookDao().deleteEndpoint(id)
+    }
+
+    suspend fun testWebhookEndpoint(endpoint: WebhookEndpointEntity): OperationOutcome<Int> {
+        val deviceId = prefsStore.ensureDeviceId()
+        val result = webhookDispatcher.sendTestPing(endpoint, deviceId)
+        return result.fold(
+            onSuccess = { code -> OperationOutcome.Success(code, "Webhook test succeeded (HTTP $code).") },
+            onFailure = { ex -> OperationOutcome.Failure("Webhook test failed: ${ex.message}") }
+        )
+    }
+
+    suspend fun toggleLocalHttpServer(enabled: Boolean, port: Int): OperationOutcome<String> {
+        val cleanPort = port.coerceIn(1024, 65535)
+        prefsStore.setLocalServerConfig(enabled, cleanPort)
+        val key = prefsStore.ensureLocalServerApiKey()
+        if (enabled) {
+            localHttpServer.start(cleanPort)
+        } else {
+            localHttpServer.stop()
+        }
+        return OperationOutcome.Success(
+            key,
+            if (enabled) "On-device HTTP server enabled on port $cleanPort." else "On-device HTTP server stopped."
+        )
+    }
+
+    suspend fun rotateLocalHttpApiKey(): OperationOutcome<String> {
+        val newKey = prefsStore.rotateLocalServerApiKey()
+        logAudit("SECURITY", AuditSeverity.INFO, "Local HTTP API key rotated", "Generated new x-api-key credential.")
+        return OperationOutcome.Success(newKey, "New x-api-key generated. Copy it now.")
+    }
+
+    suspend fun getDecryptedLocalApiKey(): String = prefsStore.ensureLocalServerApiKey()
+
+    suspend fun saveE2eeConfig(enabled: Boolean, passphrase: String?): OperationOutcome<Unit> {
+        if (enabled && passphrase.isNullOrBlank() && !prefsStore.configFlow.first().hasE2eePassphrase) {
+            return OperationOutcome.Failure("Enter an E2EE passphrase before enabling encryption.")
+        }
+        prefsStore.saveE2eeSettings(enabled, passphrase)
+        logAudit("SECURITY", AuditSeverity.INFO, "E2EE ${if (enabled) "enabled" else "disabled"}", "AES-256-GCM payload encryption updated.")
+        return OperationOutcome.Success(Unit, if (enabled) "E2EE enabled." else "E2EE disabled.")
+    }
+
+    // --- Free Zero-Cost Multi-Company Sender Channels & Student OTP Router ---
+
+    suspend fun addSenderChannel(
+        companyCode: String,
+        label: String,
+        channelType: String,
+        addressOrPhone: String,
+        simSubscriptionId: Int?,
+        whatsappBridgeUrl: String,
+        smtpHost: String,
+        smtpPort: Int,
+        smtpUsername: String,
+        smtpPassword: String
+    ): OperationOutcome<com.example.gateway.data.local.SenderChannelEntity> {
+        val result = zeroCostOtpRouter.addSenderChannel(
+            companyCode = companyCode,
+            label = label,
+            channelType = channelType,
+            addressOrPhone = addressOrPhone,
+            simSubscriptionId = simSubscriptionId,
+            whatsappBridgeUrl = whatsappBridgeUrl,
+            smtpHost = smtpHost,
+            smtpPort = smtpPort,
+            smtpUsername = smtpUsername,
+            smtpPassword = smtpPassword
+        )
+        return result.fold(
+            onSuccess = { ch -> OperationOutcome.Success(ch, "Added ${ch.channelType} sender (${ch.addressOrPhone}) for ${ch.companyCode}.") },
+            onFailure = { ex -> OperationOutcome.Failure(ex.message ?: "Failed to save sender channel.") }
+        )
+    }
+
+    suspend fun toggleSenderChannel(id: String, active: Boolean) {
+        database.senderChannelDao().setActive(id, active)
+    }
+
+    suspend fun deleteSenderChannel(id: String) {
+        database.senderChannelDao().delete(id)
+    }
+
+    suspend fun dispatchFreeStudentOtp(
+        companyCode: String,
+        phone: String,
+        email: String,
+        preferWhatsApp: Boolean
+    ): OperationOutcome<ZeroCostOtpDispatchResult> {
+        val result = zeroCostOtpRouter.dispatchFreeOtp(
+            companyCode = companyCode,
+            recipientPhone = phone,
+            recipientEmail = email,
+            preferWhatsApp = preferWhatsApp
+        )
+        return result.fold(
+            onSuccess = { out ->
+                OperationOutcome.Success(out, "Free OTP sent via ${out.channelUsed} (${out.senderAddress}).")
+            },
+            onFailure = { ex ->
+                OperationOutcome.Failure(ex.message ?: "Could not deliver OTP.")
+            }
+        )
+    }
+
+    suspend fun verifyStudentOtp(recipient: String, code: String): OperationOutcome<OtpVerifyResult> {
+        val res = zeroCostOtpRouter.verifyOtp(recipient, code)
+        return if (res.verified) {
+            OperationOutcome.Success(res, res.message)
+        } else {
+            OperationOutcome.Failure(res.message)
+        }
+    }
+
+    // --- AloRE Engine & Free Multi-Company AI Model Gateways / Coding Agents ---
+
+    suspend fun addAiGateway(
+        companyCode: String,
+        name: String,
+        gatewayType: String,
+        endpointUrl: String,
+        modelId: String,
+        apiKey: String
+    ): OperationOutcome<AiGatewayEntity> {
+        val cleanUrl = endpointUrl.trim().trimEnd('/')
+        if (!AloCallingEngine.isAllowedProjectUrl(cleanUrl, allowPrivateLanHttp = true)) {
+            return OperationOutcome.Failure(
+                "Gateway endpoint must use HTTPS or a private LAN HTTP IP (e.g. http://192.168.1.50:11434)."
+            )
+        }
+        val cleanModel = modelId.trim()
+        if (cleanModel.isBlank()) {
+            return OperationOutcome.Failure("Model ID is required (e.g., qwen2.5-coder:7b or llama-3.3-70b-versatile).")
+        }
+        val cleanName = name.trim().ifBlank { cleanModel }
+        val cleanCompany = companyCode.trim().uppercase().ifBlank { "ALL" }
+        val cleanKey = apiKey.trim()
+        val encrypted = if (cleanKey.isNotBlank()) crypto.encrypt(cleanKey) else ""
+        val prefix = if (cleanKey.isNotBlank()) crypto.maskCredential(cleanKey) else "Keyless / Local"
+
+        val entity = AiGatewayEntity(
+            id = "ai-${UUID.randomUUID().toString().take(8)}",
+            companyCode = cleanCompany,
+            name = cleanName,
+            gatewayType = if (gatewayType == "CODING_AGENT") "CODING_AGENT" else "AI_MODEL_GATEWAY",
+            endpointUrl = cleanUrl,
+            modelId = cleanModel,
+            encryptedApiKey = encrypted,
+            keyPrefix = prefix,
+            isActive = true,
+            isPrivateLocked = true
+        )
+        database.aiGatewayDao().upsert(entity)
+        logAudit(
+            category = "AI_GATEWAY",
+            severity = AuditSeverity.INFO,
+            title = "Registered ${entity.gatewayType} (${entity.name})",
+            detail = "Scope=$cleanCompany • Model=$cleanModel • Endpoint=$cleanUrl"
+        )
+        return OperationOutcome.Success(entity, "Connected ${entity.name} for $cleanCompany.")
+    }
+
+    suspend fun toggleAiGateway(id: String, active: Boolean) {
+        database.aiGatewayDao().setActive(id, active)
+    }
+
+    suspend fun deleteAiGateway(id: String) {
+        database.aiGatewayDao().delete(id)
+    }
+
+    suspend fun probeAiGateway(id: String): OperationOutcome<String> {
+        val gw = database.aiGatewayDao().getById(id)
+            ?: return OperationOutcome.Failure("AI gateway not found.")
+        val key = crypto.decrypt(gw.encryptedApiKey)
+        val probe = freeAiGatewayClient.probeGateway(gw.endpointUrl, key)
+        return probe.fold(
+            onSuccess = { (latency, note) ->
+                database.aiGatewayDao().updateProbeResult(id, latency, note)
+                OperationOutcome.Success(note, "${gw.name}: $note")
+            },
+            onFailure = { ex ->
+                val note = ex.message ?: "Unreachable"
+                database.aiGatewayDao().updateProbeResult(id, null, note)
+                OperationOutcome.Failure("${gw.name} probe failed: $note")
+            }
+        )
+    }
+
+    suspend fun runAloReAnalysis(
+        companyCode: String,
+        sourceRepoUrl: String,
+        useConnectedAi: Boolean
+    ): OperationOutcome<BlueprintAnalysisEntity> {
+        val inspected = aloReEngine.inspectOpenSourceBlueprint(companyCode, sourceRepoUrl)
+        if (inspected.isFailure) {
+            return OperationOutcome.Failure(inspected.exceptionOrNull()?.message ?: "AloRE analysis failed.")
+        }
+        var entity = inspected.getOrThrow()
+        if (useConnectedAi) {
+            val active = database.aiGatewayDao().getActive().filter { it.isPrivateLocked }
+            val gw = active.firstOrNull { it.companyCode.equals(entity.companyCode, ignoreCase = true) }
+                ?: active.firstOrNull { it.companyCode.equals("ALL", ignoreCase = true) }
+                ?: active.firstOrNull()
+            if (gw != null) {
+                val key = crypto.decrypt(gw.encryptedApiKey)
+                val aiRes = freeAiGatewayClient.sendPrompt(
+                    endpointUrl = gw.endpointUrl,
+                    modelId = gw.modelId,
+                    apiKey = key,
+                    systemPrompt = "You are ${AloReEngine.ENGINE_BRAND} Protocol Architect. Provide 3 concise adaptation steps mapping an open-source communication tool into ALO private multi-company routes.",
+                    userPrompt = "Source: ${entity.sourceRepoUrl}\nProtocol: ${entity.detectedProtocol}\nMapped endpoint: ${entity.rebrandedEndpointPath}\nCompany: ${entity.companyCode}"
+                )
+                aiRes.getOrNull()?.let { out ->
+                    database.aiGatewayDao().updateProbeResult(gw.id, out.latencyMs, "Active (${out.latencyMs}ms)")
+                    entity = entity.copy(aiAnalysisNote = "[${gw.name} • ${out.modelUsed}]: ${out.content}")
+                }
+            }
+        }
+        database.blueprintAnalysisDao().upsert(entity)
+        logAudit(
+            category = "ALORE_ENGINE",
+            severity = AuditSeverity.INFO,
+            title = "AloRE blueprint saved (${entity.detectedProtocol})",
+            detail = "Scope=${entity.companyCode} -> ${entity.rebrandedEndpointPath}"
+        )
+        return OperationOutcome.Success(entity, "AloRE Engine mapped ${entity.detectedProtocol} for ${entity.companyCode}.")
+    }
+
+    suspend fun deleteAloReBlueprint(id: String) {
+        database.blueprintAnalysisDao().delete(id)
+    }
+
+    suspend fun runAiCodingPrompt(
+        gatewayId: String,
+        companyCode: String,
+        prompt: String
+    ): OperationOutcome<AiCompletionResult> {
+        val cleanPrompt = prompt.trim()
+        if (cleanPrompt.isBlank()) {
+            return OperationOutcome.Failure("Enter a prompt or coding agent task.")
+        }
+        val cleanCompany = companyCode.trim().uppercase().ifBlank { "ALL" }
+        val active = database.aiGatewayDao().getActive().filter { it.isPrivateLocked }
+        val gw = if (gatewayId.isNotBlank()) {
+            active.firstOrNull { it.id == gatewayId }
+        } else {
+            active.firstOrNull { it.companyCode.equals(cleanCompany, ignoreCase = true) }
+                ?: active.firstOrNull { it.companyCode.equals("ALL", ignoreCase = true) }
+                ?: active.firstOrNull()
+        } ?: return OperationOutcome.Failure("Add and enable at least one free AI model gateway or coding agent first.")
+
+        val key = crypto.decrypt(gw.encryptedApiKey)
+        val systemPrompt = if (gw.gatewayType == "CODING_AGENT") {
+            "You are a private ALO Multi-Company Coding Agent powered by ${AloReEngine.ENGINE_BRAND}. Write concise, copy-ready integration code for /v1/otp/send, /v1/messages/send, and private x-api-key headers."
+        } else {
+            "You are an internal ALO Multi-Company Control Center AI running on a zero-cost private model gateway."
+        }
+
+        val res = freeAiGatewayClient.sendPrompt(
+            endpointUrl = gw.endpointUrl,
+            modelId = gw.modelId,
+            apiKey = key,
+            systemPrompt = systemPrompt,
+            userPrompt = "Company Scope: $cleanCompany\nTask: $cleanPrompt"
+        )
+        return res.fold(
+            onSuccess = { out ->
+                database.aiGatewayDao().updateProbeResult(gw.id, out.latencyMs, "Active (${out.latencyMs}ms)")
+                OperationOutcome.Success(out, "${gw.name} (${out.modelUsed}) responded in ${out.latencyMs}ms.")
+            },
+            onFailure = { ex ->
+                database.aiGatewayDao().updateProbeResult(gw.id, null, ex.message ?: "Request failed")
+                OperationOutcome.Failure(ex.message ?: "Upstream AI gateway request failed.")
+            }
+        )
+    }
+
+    suspend fun logAudit(category: String, severity: AuditSeverity, title: String, detail: String) {
+        database.auditLogDao().insert(
+            AuditLogEntity(
+                category = category,
+                severity = severity.name,
+                title = title,
+                detail = detail
+            )
+        )
+        database.auditLogDao().trimOldLogs()
+    }
+
+    private fun startOfDayMillis(): Long {
+        val cal = java.util.Calendar.getInstance()
+        cal.set(java.util.Calendar.HOUR_OF_DAY, 0)
+        cal.set(java.util.Calendar.MINUTE, 0)
+        cal.set(java.util.Calendar.SECOND, 0)
+        cal.set(java.util.Calendar.MILLISECOND, 0)
+        return cal.timeInMillis
+    }
+}

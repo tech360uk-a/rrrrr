@@ -1,0 +1,440 @@
+package com.example
+
+import com.example.gateway.alore.AloReEngine
+import com.example.gateway.alore.FreeAiGatewayClient
+import com.example.gateway.calling.domain.AloCallingEngine
+import com.example.gateway.calling.domain.CallGovernancePolicy
+import com.example.gateway.calling.domain.CallType
+import com.example.gateway.calling.domain.CallingRole
+import com.example.gateway.calling.domain.CounselorDirectoryItem
+import com.example.gateway.calling.domain.CounselorPresence
+import com.example.gateway.calling.domain.NetworkQuality
+import com.example.gateway.calling.domain.RoutingDecision
+import com.example.gateway.calling.domain.SlaStage
+import com.example.gateway.calling.domain.StudentCallContext
+import com.example.gateway.calling.domain.TurnIceServerConfig
+import com.example.gateway.data.local.SenderChannelEntity
+import com.example.gateway.data.local.SmsJobStatus
+import com.example.gateway.data.local.SmsLogEntity
+import com.example.gateway.otp.EmailSyntaxVerifier
+import com.example.gateway.otp.FreeSmtpClient
+import com.example.gateway.otp.ZeroCostOtpRouter
+import com.example.gateway.security.E2eeCipher
+import com.example.gateway.security.KeystoreCryptoManager
+import com.example.gateway.server.ControlCenterWebHtml
+import com.example.gateway.sms.InboundSmsClassification
+import com.example.gateway.sms.SMSBroadcastReceiver
+import com.example.gateway.sms.SmsPermissionsManager
+import com.example.gateway.sms.SmsSegmentCalculator
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.ZoneId
+import java.time.ZonedDateTime
+
+class GatewayCoreUnitTest {
+
+    @Test
+    fun `segment calculator counts gsm7 and unicode segments accurately`() {
+        val gsmSingle = SmsSegmentCalculator.analyze("Hello ALO Labs")
+        assertEquals(1, gsmSingle.segmentCount)
+        assertFalse(gsmSingle.isUnicode)
+
+        val gsmMulti = SmsSegmentCalculator.analyze("A".repeat(161))
+        assertEquals(2, gsmMulti.segmentCount)
+        assertFalse(gsmMulti.isUnicode)
+
+        val unicodeMsg = SmsSegmentCalculator.analyze("ALO OTP: \u0986\u09B2\u09CB")
+        assertTrue(unicodeMsg.isUnicode)
+        assertEquals(1, unicodeMsg.segmentCount)
+    }
+
+    @Test
+    fun `phone validator enforces E164 format and normalizes whitespace`() {
+        assertTrue(SmsSegmentCalculator.isValidPhoneNumber(" +880 1711-000000 "))
+        assertEquals("+8801711000000", SmsSegmentCalculator.normalizePhoneNumber(" +880 1711-000000 "))
+        assertFalse(SmsSegmentCalculator.isValidPhoneNumber("123"))
+        assertFalse(SmsSegmentCalculator.isValidPhoneNumber("abc"))
+    }
+
+    @Test
+    fun `crypto manager produces deterministic hmac and masks secrets`() {
+        val crypto = KeystoreCryptoManager()
+        val sig1 = crypto.computeHmacSha256("secret-key", "dev-1:1000:heartbeat")
+        val sig2 = crypto.computeHmacSha256("secret-key", "dev-1:1000:heartbeat")
+        assertEquals(64, sig1.length)
+        assertEquals(sig1, sig2)
+        assertEquals("alo_••••9999", crypto.maskCredential("alo_live_123456_9999"))
+    }
+
+    @Test
+    fun `sms lifecycle separates sent and delivered statuses`() {
+        assertNotEquals(SmsJobStatus.ACCEPTED, SmsJobStatus.SUBMITTED)
+        assertNotEquals(SmsJobStatus.SUBMITTED, SmsJobStatus.SENT)
+        assertNotEquals(SmsJobStatus.SENT, SmsJobStatus.DELIVERED)
+        assertEquals(SmsJobStatus.RATE_LIMITED, SmsJobStatus.fromString("rate_limited"))
+    }
+
+    @Test
+    fun `sms broadcast receiver prepares multipart body, opt-out classification, and deterministic id`() {
+        val prepared = SMSBroadcastReceiver.prepareMessage(
+            rawSender = "+1 (555) 123-4567",
+            bodyParts = listOf("ST", "OP"),
+            simSubscriptionId = 2,
+            simSlotIndex = 0,
+            serviceCenterAddress = "+15550000000",
+            receivedAt = 1700000000000L
+        )
+        assertEquals("+15551234567", prepared.normalizedSender)
+        assertEquals("STOP", prepared.body)
+        assertEquals(InboundSmsClassification.OPT_OUT, prepared.classification)
+        assertEquals(1, prepared.segmentCount)
+        assertTrue(prepared.messageId.startsWith("in-"))
+
+        val duplicate = SMSBroadcastReceiver.prepareMessage(
+            rawSender = "+15551234567",
+            bodyParts = listOf("STOP"),
+            simSubscriptionId = 2,
+            simSlotIndex = 0,
+            serviceCenterAddress = "+15550000000",
+            receivedAt = 1700000000000L
+        )
+        assertEquals(prepared.messageId, duplicate.messageId)
+    }
+
+    @Test
+    fun `e2ee cipher encrypts and decrypts payloads and rejects wrong passphrase`() {
+        val secret = "Your ALO verification code is 482910"
+        val encrypted = E2eeCipher.encrypt(secret, "super-strong-passphrase")
+        assertTrue(E2eeCipher.isEncryptedPayload(encrypted))
+        assertNotEquals(secret, encrypted)
+
+        val decrypted = E2eeCipher.decrypt(encrypted, "super-strong-passphrase")
+        assertTrue(decrypted.isSuccess)
+        assertEquals(secret, decrypted.getOrNull())
+
+        val wrong = E2eeCipher.decrypt(encrypted, "wrong-passphrase")
+        assertTrue(wrong.isFailure)
+    }
+
+    @Test
+    fun `student id validation and whatsapp 20-number pool match ALO rules`() {
+        assertTrue(AloCallingEngine.isValidStudentId("AE-20230000"))
+        assertFalse(AloCallingEngine.isValidStudentId("AE-1234"))
+        assertFalse(AloCallingEngine.isValidStudentId("STU-20230000"))
+
+        val pool = AloCallingEngine.defaultWhatsAppPool()
+        assertEquals(20, pool.size)
+        assertEquals("01805020100", pool[0].localNumber)
+        assertEquals("01805020101", pool[1].localNumber)
+        assertEquals("01805020119", pool.last().localNumber)
+
+        val urgent = AloCallingEngine.selectOutboundPoolNumber(pool, "DHK-MAIN", isUrgentAfterHours = true)
+        assertEquals("01805020101", urgent?.localNumber)
+    }
+
+    @Test
+    fun `dhaka working hours and SLA escalation enforce friday closure and human resolution`() {
+        val dhakaZone = ZoneId.of("Asia/Dhaka")
+        val sundayOpen = ZonedDateTime.of(2026, 12, 6, 11, 30, 0, 0, dhakaZone).toInstant().toEpochMilli()
+        val fridayClosed = ZonedDateTime.of(2026, 12, 4, 11, 30, 0, 0, dhakaZone).toInstant().toEpochMilli()
+
+        assertTrue(AloCallingEngine.isWithinDhakaWorkingHours(sundayOpen))
+        assertFalse(AloCallingEngine.isWithinDhakaWorkingHours(fridayClosed))
+
+        assertEquals(
+            SlaStage.NORMAL,
+            AloCallingEngine.evaluateHumanSlaStage(sundayOpen, sundayOpen + 29 * 60_000L, humanResponded = false, isWithinWorkingHours = true)
+        )
+        assertEquals(
+            SlaStage.MANAGER_ESCALATED,
+            AloCallingEngine.evaluateHumanSlaStage(sundayOpen, sundayOpen + 30 * 60_000L, humanResponded = false, isWithinWorkingHours = true)
+        )
+        assertEquals(
+            SlaStage.CEO_ESCALATED,
+            AloCallingEngine.evaluateHumanSlaStage(sundayOpen, sundayOpen + 50 * 60_000L, humanResponded = false, isWithinWorkingHours = true)
+        )
+        assertEquals(
+            SlaStage.GLOBAL_ALARM,
+            AloCallingEngine.evaluateHumanSlaStage(sundayOpen, sundayOpen + 60 * 60_000L, humanResponded = false, isWithinWorkingHours = true)
+        )
+        assertEquals(
+            SlaStage.NORMAL,
+            AloCallingEngine.evaluateHumanSlaStage(sundayOpen, sundayOpen + 65 * 60_000L, humanResponded = true, isWithinWorkingHours = true)
+        )
+    }
+
+    @Test
+    fun `call routing prioritizes assigned counselor then branch then central overflow`() {
+        val dhakaZone = ZoneId.of("Asia/Dhaka")
+        val openMs = ZonedDateTime.of(2026, 12, 6, 14, 0, 0, 0, dhakaZone).toInstant().toEpochMilli()
+        val student = StudentCallContext(
+            studentId = "AE-20230000",
+            studentName = "Rahim",
+            branchId = "DHK-MAIN",
+            assignedCounselorId = "c1",
+            leadStatus = "INQUIRY",
+            targetCountry = "UK",
+            previousCommsSummary = "New inquiry"
+        )
+        val assigned = CounselorDirectoryItem("c1", "Ayesha", "DHK-MAIN", "Dhaka", CallingRole.COUNSELOR, CounselorPresence.AVAILABLE)
+        val sameBranch = CounselorDirectoryItem("c2", "Karim", "DHK-MAIN", "Dhaka", CallingRole.COUNSELOR, CounselorPresence.AVAILABLE)
+        val central = CounselorDirectoryItem("c3", "HQ Desk", "HQ", "HQ", CallingRole.COUNSELOR, CounselorPresence.AVAILABLE, isCentralOverflow = true)
+
+        val d1 = AloCallingEngine.routeStudentCall(student, CallType.VIDEO, listOf(central, sameBranch, assigned), CallGovernancePolicy(), openMs)
+        assertTrue(d1 is RoutingDecision.Routed && d1.counselor.counselorId == "c1")
+
+        val busyAssigned = assigned.copy(presence = CounselorPresence.IN_CALL)
+        val d2 = AloCallingEngine.routeStudentCall(student, CallType.VOICE, listOf(central, sameBranch, busyAssigned), CallGovernancePolicy(), openMs)
+        assertTrue(d2 is RoutingDecision.Routed && d2.counselor.counselorId == "c2")
+
+        val blockedVideo = AloCallingEngine.routeStudentCall(student, CallType.VIDEO, listOf(assigned), CallGovernancePolicy(allowVideoCalls = false), openMs)
+        assertTrue(blockedVideo is RoutingDecision.Blocked)
+    }
+
+    @Test
+    fun `branch isolation, OWNER governance, invite expiry, TURN TTL, and private project URL rules hold`() {
+        assertTrue(AloCallingEngine.canAccessStudentRecord(CallingRole.COUNSELOR, "DHK-MAIN", "DHK-MAIN"))
+        assertFalse(AloCallingEngine.canAccessStudentRecord(CallingRole.COUNSELOR, "DHK-MAIN", "CTG-BR"))
+        assertTrue(AloCallingEngine.canAccessStudentRecord(CallingRole.SUPER_ADMIN, "HQ", "CTG-BR"))
+
+        assertFalse(AloCallingEngine.canModifySensitiveGovernance(CallingRole.SUPER_ADMIN))
+        assertTrue(AloCallingEngine.canModifySensitiveGovernance(CallingRole.OWNER))
+
+        assertTrue(AloCallingEngine.isInviteValid("call-1", 10_000L, 50_000L, 20_000L, 45, emptySet()))
+        assertFalse(AloCallingEngine.isInviteValid("call-1", 10_000L, 50_000L, 20_000L, 45, setOf("call-1")))
+        assertFalse(AloCallingEngine.isInviteValid("call-2", 10_000L, 15_000L, 20_000L, 45, emptySet()))
+
+        val validTurn = TurnIceServerConfig(listOf("turns:turn.alolabs.net:5349"), "u1", "temp-cred", expiresAtEpochSec = 2000L)
+        val expiredTurn = TurnIceServerConfig(listOf("turns:turn.alolabs.net:5349"), "u1", "temp-cred", expiresAtEpochSec = 1000L)
+        assertTrue(AloCallingEngine.hasValidTurnCredentials(validTurn, 1500L))
+        assertFalse(AloCallingEngine.hasValidTurnCredentials(expiredTurn, 1500L))
+
+        assertEquals(NetworkQuality.EXCELLENT, AloCallingEngine.classifyNetworkQuality(85, 0.2))
+        assertEquals(NetworkQuality.POOR, AloCallingEngine.classifyNetworkQuality(600, 9.0))
+
+        assertTrue(AloCallingEngine.isAllowedProjectUrl("https://alolabs.net", allowPrivateLanHttp = false))
+        assertTrue(AloCallingEngine.isAllowedProjectUrl("http://192.168.1.40:8080", allowPrivateLanHttp = true))
+        assertFalse(AloCallingEngine.isAllowedProjectUrl("http://public-site.com/api", allowPrivateLanHttp = true))
+    }
+
+    @Test
+    fun `node registration credentials and status reporting produce distinct hmac signatures`() {
+        val crypto = KeystoreCryptoManager()
+        val deviceId = "alo-and-9f2c1b0a3e11"
+        val apiSecret = "alo_sec_" + "ab".repeat(32)
+        val ts = 1765000000000L
+
+        assertTrue(deviceId.startsWith("alo-and-"))
+        assertEquals(72, apiSecret.length)
+        assertEquals("alo_••••abab", crypto.maskCredential(apiSecret))
+        assertEquals(12, crypto.sha256Prefix(apiSecret).length)
+
+        val heartbeatSig = crypto.computeHmacSha256(apiSecret, "$deviceId:$ts:heartbeat")
+        val sentStatusSig = crypto.computeHmacSha256(apiSecret, "$deviceId:task-101:SENT:$ts")
+        val deliveredStatusSig = crypto.computeHmacSha256(apiSecret, "$deviceId:task-101:DELIVERED:$ts")
+
+        assertEquals(64, heartbeatSig.length)
+        assertNotEquals(heartbeatSig, sentStatusSig)
+        assertNotEquals(sentStatusSig, deliveredStatusSig)
+        assertEquals(
+            sentStatusSig,
+            crypto.computeHmacSha256(apiSecret, "$deviceId:task-101:SENT:$ts")
+        )
+    }
+
+    @Test
+    fun `zero cost otp router orders private multi-company phone lines by company match and least sent`() {
+        val channels = listOf(
+            SenderChannelEntity(
+                id = "wa-shared-1",
+                companyCode = "ALL",
+                label = "Shared WA",
+                channelType = ZeroCostOtpRouter.TYPE_WHATSAPP,
+                addressOrPhone = "+8801805020100",
+                priorityOrder = 1,
+                isActive = true,
+                isPrivateLocked = true,
+                sentCount = 10L
+            ),
+            SenderChannelEntity(
+                id = "wa-eng-2",
+                companyCode = "ALO_ENGLISH",
+                label = "English WA #2",
+                channelType = ZeroCostOtpRouter.TYPE_WHATSAPP,
+                addressOrPhone = "+8801805020102",
+                priorityOrder = 1,
+                isActive = true,
+                isPrivateLocked = true,
+                sentCount = 5L
+            ),
+            SenderChannelEntity(
+                id = "wa-eng-1",
+                companyCode = "ALO_ENGLISH",
+                label = "English WA #1",
+                channelType = ZeroCostOtpRouter.TYPE_WHATSAPP,
+                addressOrPhone = "+8801805020103",
+                priorityOrder = 1,
+                isActive = true,
+                isPrivateLocked = true,
+                sentCount = 2L
+            ),
+            SenderChannelEntity(
+                id = "wa-public-blocked",
+                companyCode = "ALO_ENGLISH",
+                label = "Unlocked Should Exclude",
+                channelType = ZeroCostOtpRouter.TYPE_WHATSAPP,
+                addressOrPhone = "+8801805020199",
+                priorityOrder = 1,
+                isActive = true,
+                isPrivateLocked = false,
+                sentCount = 0L
+            )
+        )
+
+        val ordered = ZeroCostOtpRouter.orderChannelsForCompany(
+            channels = channels,
+            companyCode = "alo_english",
+            channelType = ZeroCostOtpRouter.TYPE_WHATSAPP
+        )
+        assertEquals(listOf("wa-eng-1", "wa-eng-2", "wa-shared-1"), ordered.map { it.id })
+
+        val otp = ZeroCostOtpRouter.generateNumericOtp(6)
+        assertEquals(6, otp.length)
+        assertTrue(otp.all { it.isDigit() })
+    }
+
+    @Test
+    fun `email syntax verifier detects typos and disposable domains, and smtp formats rfc822`() {
+        val valid = EmailSyntaxVerifier.inspect("  Student@ALO.edu ")
+        assertTrue(valid.isValidSyntax)
+        assertFalse(valid.isDisposable)
+        assertEquals("student@alo.edu", valid.normalizedEmail)
+
+        val typo = EmailSyntaxVerifier.inspect("rahim@gmial.com")
+        assertTrue(typo.isValidSyntax)
+        assertEquals("rahim@gmail.com", typo.suggestedCorrection)
+
+        val disposable = EmailSyntaxVerifier.inspect("test@mailinator.com")
+        assertTrue(disposable.isDisposable)
+
+        val msg = FreeSmtpClient.buildRfc822Message(
+            fromName = "ALO English",
+            fromEmail = "otp@alolabs.net",
+            toEmail = "student@alo.edu",
+            subject = "Code 482910\r\nInjected: bad",
+            body = "Your OTP is 482910\n.hiddenline"
+        )
+        assertTrue(msg.contains("Subject: Code 482910  Injected: bad"))
+        assertTrue(msg.contains("\r\n..hiddenline"))
+    }
+
+    @Test
+    fun `free ai gateway client normalizes OpenAI-compatible completions and models urls`() {
+        assertEquals(
+            "http://192.168.1.50:11434/v1/chat/completions",
+            FreeAiGatewayClient.resolveChatCompletionsUrl("http://192.168.1.50:11434/")
+        )
+        assertEquals(
+            "https://api.groq.com/openai/v1/chat/completions",
+            FreeAiGatewayClient.resolveChatCompletionsUrl("https://api.groq.com/openai/v1")
+        )
+        assertEquals(
+            "https://openrouter.ai/api/v1/chat/completions",
+            FreeAiGatewayClient.resolveChatCompletionsUrl("https://openrouter.ai/api/v1/chat/completions")
+        )
+        assertEquals(
+            "http://192.168.1.50:11434/v1/models",
+            FreeAiGatewayClient.resolveModelsUrl("http://192.168.1.50:11434")
+        )
+    }
+
+    @Test
+    fun `AloRE Engine maps open-source repos, extracts github slugs, and generates https-portal yaml`() {
+        val openSms = AloReEngine.matchCuratedProfile("https://github.com/amjiddader/opensms.git")
+        assertTrue(openSms.detectedProtocol.contains("OpenSMS"))
+        assertTrue(openSms.rebrandedEndpointPath.contains("/v1/otp/send"))
+
+        val rea = AloReEngine.matchCuratedProfile("https://github.com/morluto/rea.git")
+        assertTrue(rea.detectedProtocol.contains("AloRE Engine"))
+
+        assertEquals(
+            "capcom6/android-sms-gateway",
+            AloReEngine.extractGitHubSlug("https://github.com/capcom6/android-sms-gateway.git")
+        )
+        assertEquals(
+            "SteveLTN/https-portal",
+            AloReEngine.extractGitHubSlug("https://github.com/SteveLTN/https-portal.git")
+        )
+
+        val yaml = AloReEngine.generateHttpsPortalCompose(
+            companyDomain = "https://edu.alolabs.net/path",
+            gatewayLanIp = "10.0.0.15",
+            gatewayPort = 8080
+        )
+        assertTrue(yaml.contains("steveltn/https-portal:1"))
+        assertTrue(yaml.contains("DOMAINS: 'edu.alolabs.net -> http://10.0.0.15:8080'"))
+    }
+
+    @Test
+    fun `embedded web control center html enforces user-supplied x-api-key with zero embedded secrets`() {
+        val html = ControlCenterWebHtml.buildPage()
+        assertTrue(html.contains("ALO Control Center"))
+        assertTrue(html.contains("AloRE Engine"))
+        assertTrue(html.contains("sessionStorage"))
+        assertTrue(html.contains("/v1/control-center/summary"))
+        assertTrue(html.contains("/v1/alore/analyze"))
+        assertTrue(html.contains("/v1/ai/prompt"))
+        assertFalse(html.contains("alo_sec_"))
+        assertFalse(html.contains("sk-"))
+    }
+
+    @Test
+    fun `sms log entity captures offline delivery fields and permissions manager evaluates cellular sms stack`() {
+        val log = SmsLogEntity(
+            id = "log-1001",
+            messageBody = "Your ALO verification code is 918273",
+            timestamp = 1765123456000L,
+            recipient = "+8801711000000",
+            deliveryStatus = "DELIVERED",
+            direction = "OUTBOUND"
+        )
+        assertEquals("+8801711000000", log.recipient)
+        assertEquals("DELIVERED", log.deliveryStatus)
+        assertEquals(1765123456000L, log.timestamp)
+        assertTrue(log.messageBody.contains("918273"))
+
+        val preTiramisuPerms = SmsPermissionsManager.requiredGatewayPermissions(sdkInt = 31)
+        assertEquals(3, preTiramisuPerms.size)
+        assertFalse(preTiramisuPerms.contains("android.permission.POST_NOTIFICATIONS"))
+
+        val tiramisuPerms = SmsPermissionsManager.requiredGatewayPermissions(sdkInt = 33)
+        assertEquals(4, tiramisuPerms.size)
+        assertTrue(tiramisuPerms.contains("android.permission.POST_NOTIFICATIONS"))
+
+        val partial = SmsPermissionsManager.evaluatePermissionState(
+            sendSmsGranted = true,
+            receiveSmsGranted = false,
+            readPhoneStateGranted = true,
+            notificationsGranted = false,
+            sdkInt = 33
+        )
+        assertTrue(partial.canSendSms)
+        assertFalse(partial.canReceiveSms)
+        assertFalse(partial.canAccessCellularMessagingStack)
+        assertTrue(SmsPermissionsManager.formatMissingSummary(partial).contains("RECEIVE_SMS"))
+
+        val full = SmsPermissionsManager.evaluatePermissionState(
+            sendSmsGranted = true,
+            receiveSmsGranted = true,
+            readPhoneStateGranted = true,
+            notificationsGranted = true,
+            sdkInt = 33
+        )
+        assertTrue(full.canAccessCellularMessagingStack)
+        assertTrue(full.allGatewayPermissionsGranted)
+        assertTrue(full.missingPermissions.isEmpty())
+    }
+}

@@ -1,0 +1,341 @@
+package com.example.gateway.security
+
+import android.content.Context
+import android.os.Build
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import java.security.SecureRandom
+import java.util.UUID
+
+private val Context.gatewayDataStore: DataStore<Preferences> by preferencesDataStore(name = "alo_gateway_secure_prefs")
+
+enum class EnrollmentStatus(val label: String) {
+    UNENROLLED("Unenrolled"),
+    ACTIVE("Active"),
+    PAUSED("Paused"),
+    SUSPENDED("Suspended"),
+    REVOKED("Revoked")
+}
+
+data class GatewayConfig(
+    val serverBaseUrl: String = "https://alolabs.net",
+    val deviceId: String = "",
+    val deviceName: String = "${Build.MANUFACTURER} ${Build.MODEL}",
+    val organizationId: String = "",
+    val enrollmentStatus: EnrollmentStatus = EnrollmentStatus.UNENROLLED,
+    val hasDeviceToken: Boolean = false,
+    val maskedDeviceToken: String = "Not enrolled",
+    val deviceTokenFingerprint: String = "none",
+    val hasDeviceSecret: Boolean = false,
+    val maskedDeviceSecret: String = "Not generated",
+    val deviceSecretFingerprint: String = "none",
+    val hasPublicApiKey: Boolean = false,
+    val maskedPublicApiKey: String = "Not configured",
+    val tokenExpiresAt: Long = 0L,
+    val lastRotatedAt: Long = 0L,
+    val lastHeartbeatAt: Long = 0L,
+    val lastHeartbeatOk: Boolean? = null,
+    val lastHeartbeatError: String? = null,
+    val pollingIntervalSeconds: Int = 15,
+    val heartbeatIntervalSeconds: Int = 30,
+    val maxMessagesPerMinute: Int = 20,
+    val maxMessagesPerHour: Int = 300,
+    val forwardInboundSms: Boolean = true,
+    val preferredSimSubscriptionId: Int = -1,
+    val isGatewayRunning: Boolean = false,
+    // Standalone free httpSMS-compatible local gateway + E2EE settings
+    val localServerEnabled: Boolean = false,
+    val localServerPort: Int = 8080,
+    val hasLocalServerApiKey: Boolean = false,
+    val maskedLocalServerApiKey: String = "Not generated",
+    val e2eeEnabled: Boolean = false,
+    val hasE2eePassphrase: Boolean = false
+)
+
+class GatewayPreferencesStore(
+    private val context: Context,
+    private val crypto: KeystoreCryptoManager
+) {
+    private object Keys {
+        val SERVER_BASE_URL = stringPreferencesKey("server_base_url")
+        val DEVICE_ID = stringPreferencesKey("device_id")
+        val DEVICE_NAME = stringPreferencesKey("device_name")
+        val ORGANIZATION_ID = stringPreferencesKey("organization_id")
+        val ENROLLMENT_STATUS = stringPreferencesKey("enrollment_status")
+        val ENC_DEVICE_TOKEN = stringPreferencesKey("enc_device_token")
+        val ENC_DEVICE_SECRET = stringPreferencesKey("enc_device_secret")
+        val ENC_PUBLIC_API_KEY = stringPreferencesKey("enc_public_api_key")
+        val TOKEN_EXPIRES_AT = longPreferencesKey("token_expires_at")
+        val LAST_ROTATED_AT = longPreferencesKey("last_rotated_at")
+        val LAST_HEARTBEAT_AT = longPreferencesKey("last_heartbeat_at")
+        val LAST_HEARTBEAT_OK = booleanPreferencesKey("last_heartbeat_ok")
+        val LAST_HEARTBEAT_ERROR = stringPreferencesKey("last_heartbeat_error")
+        val POLL_INTERVAL_SEC = intPreferencesKey("poll_interval_sec")
+        val HEARTBEAT_INTERVAL_SEC = intPreferencesKey("heartbeat_interval_sec")
+        val MAX_PER_MINUTE = intPreferencesKey("max_per_minute")
+        val MAX_PER_HOUR = intPreferencesKey("max_per_hour")
+        val FORWARD_INBOUND = booleanPreferencesKey("forward_inbound")
+        val PREFERRED_SIM_SUB_ID = intPreferencesKey("preferred_sim_sub_id")
+        val IS_GATEWAY_RUNNING = booleanPreferencesKey("is_gateway_running")
+
+        val LOCAL_SERVER_ENABLED = booleanPreferencesKey("local_server_enabled")
+        val LOCAL_SERVER_PORT = intPreferencesKey("local_server_port")
+        val ENC_LOCAL_API_KEY = stringPreferencesKey("enc_local_api_key")
+        val E2EE_ENABLED = booleanPreferencesKey("e2ee_enabled")
+        val ENC_E2EE_PASSPHRASE = stringPreferencesKey("enc_e2ee_passphrase")
+    }
+
+    val configFlow: Flow<GatewayConfig> = context.gatewayDataStore.data.map { prefs ->
+        val rawToken = crypto.decrypt(prefs[Keys.ENC_DEVICE_TOKEN].orEmpty())
+        val rawSecret = crypto.decrypt(prefs[Keys.ENC_DEVICE_SECRET].orEmpty())
+        val rawApiKey = crypto.decrypt(prefs[Keys.ENC_PUBLIC_API_KEY].orEmpty())
+        val rawLocalKey = crypto.decrypt(prefs[Keys.ENC_LOCAL_API_KEY].orEmpty())
+        val rawE2ee = crypto.decrypt(prefs[Keys.ENC_E2EE_PASSPHRASE].orEmpty())
+        val statusName = prefs[Keys.ENROLLMENT_STATUS] ?: EnrollmentStatus.UNENROLLED.name
+        val status = runCatching { EnrollmentStatus.valueOf(statusName) }
+            .getOrDefault(EnrollmentStatus.UNENROLLED)
+
+        GatewayConfig(
+            serverBaseUrl = prefs[Keys.SERVER_BASE_URL] ?: "https://alolabs.net",
+            deviceId = prefs[Keys.DEVICE_ID].orEmpty(),
+            deviceName = prefs[Keys.DEVICE_NAME] ?: "${Build.MANUFACTURER} ${Build.MODEL}",
+            organizationId = prefs[Keys.ORGANIZATION_ID].orEmpty(),
+            enrollmentStatus = status,
+            hasDeviceToken = rawToken.isNotBlank(),
+            maskedDeviceToken = crypto.maskCredential(rawToken),
+            deviceTokenFingerprint = crypto.sha256Prefix(rawToken),
+            hasDeviceSecret = rawSecret.isNotBlank(),
+            maskedDeviceSecret = crypto.maskCredential(rawSecret),
+            deviceSecretFingerprint = crypto.sha256Prefix(rawSecret),
+            hasPublicApiKey = rawApiKey.isNotBlank(),
+            maskedPublicApiKey = crypto.maskCredential(rawApiKey),
+            tokenExpiresAt = prefs[Keys.TOKEN_EXPIRES_AT] ?: 0L,
+            lastRotatedAt = prefs[Keys.LAST_ROTATED_AT] ?: 0L,
+            lastHeartbeatAt = prefs[Keys.LAST_HEARTBEAT_AT] ?: 0L,
+            lastHeartbeatOk = prefs[Keys.LAST_HEARTBEAT_OK],
+            lastHeartbeatError = prefs[Keys.LAST_HEARTBEAT_ERROR],
+            pollingIntervalSeconds = prefs[Keys.POLL_INTERVAL_SEC] ?: 15,
+            heartbeatIntervalSeconds = prefs[Keys.HEARTBEAT_INTERVAL_SEC] ?: 30,
+            maxMessagesPerMinute = prefs[Keys.MAX_PER_MINUTE] ?: 20,
+            maxMessagesPerHour = prefs[Keys.MAX_PER_HOUR] ?: 300,
+            forwardInboundSms = prefs[Keys.FORWARD_INBOUND] ?: true,
+            preferredSimSubscriptionId = prefs[Keys.PREFERRED_SIM_SUB_ID] ?: -1,
+            isGatewayRunning = prefs[Keys.IS_GATEWAY_RUNNING] ?: false,
+            localServerEnabled = prefs[Keys.LOCAL_SERVER_ENABLED] ?: false,
+            localServerPort = prefs[Keys.LOCAL_SERVER_PORT] ?: 8080,
+            hasLocalServerApiKey = rawLocalKey.isNotBlank(),
+            maskedLocalServerApiKey = crypto.maskCredential(rawLocalKey),
+            e2eeEnabled = prefs[Keys.E2EE_ENABLED] ?: false,
+            hasE2eePassphrase = rawE2ee.isNotBlank()
+        )
+    }
+
+    suspend fun ensureDeviceId(): String {
+        val existing = context.gatewayDataStore.data.first()[Keys.DEVICE_ID]
+        if (!existing.isNullOrBlank()) return existing
+        val generated = "alo-and-${UUID.randomUUID().toString().take(12)}"
+        context.gatewayDataStore.edit { it[Keys.DEVICE_ID] = generated }
+        return generated
+    }
+
+    suspend fun ensureLocalServerApiKey(): String {
+        val existing = getDecryptedLocalServerApiKey()
+        if (existing.isNotBlank()) return existing
+        return rotateLocalServerApiKey()
+    }
+
+    suspend fun rotateLocalServerApiKey(): String {
+        val randomBytes = ByteArray(24).also { SecureRandom().nextBytes(it) }
+        val token = "alo_gw_" + randomBytes.joinToString("") { "%02x".format(it) }
+        context.gatewayDataStore.edit { prefs ->
+            prefs[Keys.ENC_LOCAL_API_KEY] = crypto.encrypt(token)
+        }
+        return token
+    }
+
+    suspend fun getDecryptedLocalServerApiKey(): String {
+        val enc = context.gatewayDataStore.data.first()[Keys.ENC_LOCAL_API_KEY].orEmpty()
+        return crypto.decrypt(enc)
+    }
+
+    suspend fun setLocalServerConfig(enabled: Boolean, port: Int) {
+        context.gatewayDataStore.edit { prefs ->
+            prefs[Keys.LOCAL_SERVER_ENABLED] = enabled
+            prefs[Keys.LOCAL_SERVER_PORT] = port.coerceIn(1024, 65535)
+        }
+    }
+
+    suspend fun saveE2eeSettings(enabled: Boolean, passphrase: String?) {
+        context.gatewayDataStore.edit { prefs ->
+            prefs[Keys.E2EE_ENABLED] = enabled
+            if (passphrase != null) {
+                if (passphrase.isBlank()) {
+                    prefs.remove(Keys.ENC_E2EE_PASSPHRASE)
+                } else {
+                    prefs[Keys.ENC_E2EE_PASSPHRASE] = crypto.encrypt(passphrase)
+                }
+            }
+        }
+    }
+
+    suspend fun getDecryptedE2eePassphrase(): String {
+        val enc = context.gatewayDataStore.data.first()[Keys.ENC_E2EE_PASSPHRASE].orEmpty()
+        return crypto.decrypt(enc)
+    }
+
+    suspend fun getDecryptedDeviceToken(): String {
+        val enc = context.gatewayDataStore.data.first()[Keys.ENC_DEVICE_TOKEN].orEmpty()
+        return crypto.decrypt(enc)
+    }
+
+    suspend fun getDecryptedDeviceSecret(): String {
+        val enc = context.gatewayDataStore.data.first()[Keys.ENC_DEVICE_SECRET].orEmpty()
+        return crypto.decrypt(enc)
+    }
+
+    suspend fun getDecryptedPublicApiKey(): String {
+        val enc = context.gatewayDataStore.data.first()[Keys.ENC_PUBLIC_API_KEY].orEmpty()
+        return crypto.decrypt(enc)
+    }
+
+    suspend fun saveEnrollmentCredentials(
+        deviceId: String,
+        organizationId: String,
+        deviceToken: String,
+        deviceSecret: String,
+        expiresAt: Long,
+        status: EnrollmentStatus = EnrollmentStatus.ACTIVE
+    ) {
+        context.gatewayDataStore.edit { prefs ->
+            prefs[Keys.DEVICE_ID] = deviceId
+            prefs[Keys.ORGANIZATION_ID] = organizationId
+            prefs[Keys.ENC_DEVICE_TOKEN] = crypto.encrypt(deviceToken)
+            prefs[Keys.ENC_DEVICE_SECRET] = crypto.encrypt(deviceSecret)
+            prefs[Keys.TOKEN_EXPIRES_AT] = expiresAt
+            prefs[Keys.LAST_ROTATED_AT] = System.currentTimeMillis()
+            prefs[Keys.ENROLLMENT_STATUS] = status.name
+        }
+    }
+
+    /**
+     * Generates a cryptographically random Device ID (if unset or forced) and a 256-bit
+     * API secret key encrypted in Android Keystore for authenticated ALO CRM communication.
+     */
+    suspend fun generateAndStoreNodeCredentials(
+        serverBaseUrl: String,
+        deviceName: String,
+        organizationId: String = "ALO_CRM",
+        regenerateDeviceId: Boolean = false
+    ): Triple<String, String, String> {
+        val existingId = context.gatewayDataStore.data.first()[Keys.DEVICE_ID].orEmpty()
+        val resolvedDeviceId = if (regenerateDeviceId || existingId.isBlank()) {
+            "alo-and-${UUID.randomUUID().toString().take(12)}"
+        } else {
+            existingId
+        }
+        val secretBytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val tokenBytes = ByteArray(24).also { SecureRandom().nextBytes(it) }
+        val apiSecret = "alo_sec_" + secretBytes.joinToString("") { "%02x".format(it) }
+        val nodeToken = "alo_dev_" + tokenBytes.joinToString("") { "%02x".format(it) }
+        val now = System.currentTimeMillis()
+
+        context.gatewayDataStore.edit { prefs ->
+            prefs[Keys.SERVER_BASE_URL] = serverBaseUrl.trim().trimEnd('/')
+            prefs[Keys.DEVICE_ID] = resolvedDeviceId
+            if (deviceName.isNotBlank()) {
+                prefs[Keys.DEVICE_NAME] = deviceName.trim()
+            }
+            prefs[Keys.ORGANIZATION_ID] = organizationId.ifBlank { "ALO_CRM" }
+            prefs[Keys.ENC_DEVICE_TOKEN] = crypto.encrypt(nodeToken)
+            prefs[Keys.ENC_DEVICE_SECRET] = crypto.encrypt(apiSecret)
+            prefs[Keys.TOKEN_EXPIRES_AT] = 0L
+            prefs[Keys.LAST_ROTATED_AT] = now
+            prefs[Keys.ENROLLMENT_STATUS] = EnrollmentStatus.ACTIVE.name
+        }
+        return Triple(resolvedDeviceId, nodeToken, apiSecret)
+    }
+
+    suspend fun updateRotatedToken(deviceToken: String, deviceSecret: String, expiresAt: Long) {
+        context.gatewayDataStore.edit { prefs ->
+            prefs[Keys.ENC_DEVICE_TOKEN] = crypto.encrypt(deviceToken)
+            if (deviceSecret.isNotBlank()) {
+                prefs[Keys.ENC_DEVICE_SECRET] = crypto.encrypt(deviceSecret)
+            }
+            prefs[Keys.TOKEN_EXPIRES_AT] = expiresAt
+            prefs[Keys.LAST_ROTATED_AT] = System.currentTimeMillis()
+        }
+    }
+
+    suspend fun clearEnrollmentCredentials(newStatus: EnrollmentStatus = EnrollmentStatus.REVOKED) {
+        context.gatewayDataStore.edit { prefs ->
+            prefs.remove(Keys.ENC_DEVICE_TOKEN)
+            prefs.remove(Keys.ENC_DEVICE_SECRET)
+            prefs[Keys.TOKEN_EXPIRES_AT] = 0L
+            prefs[Keys.ENROLLMENT_STATUS] = newStatus.name
+            prefs[Keys.IS_GATEWAY_RUNNING] = false
+        }
+    }
+
+    suspend fun savePublicApiKey(apiKey: String) {
+        context.gatewayDataStore.edit { prefs ->
+            if (apiKey.isBlank()) {
+                prefs.remove(Keys.ENC_PUBLIC_API_KEY)
+            } else {
+                prefs[Keys.ENC_PUBLIC_API_KEY] = crypto.encrypt(apiKey.trim())
+            }
+        }
+    }
+
+    suspend fun updateServerSettings(
+        baseUrl: String,
+        deviceName: String,
+        pollIntervalSec: Int,
+        heartbeatIntervalSec: Int,
+        maxPerMinute: Int,
+        maxPerHour: Int,
+        forwardInbound: Boolean
+    ) {
+        context.gatewayDataStore.edit { prefs ->
+            prefs[Keys.SERVER_BASE_URL] = baseUrl.trim().trimEnd('/')
+            prefs[Keys.DEVICE_NAME] = deviceName.trim()
+            prefs[Keys.POLL_INTERVAL_SEC] = pollIntervalSec.coerceIn(5, 300)
+            prefs[Keys.HEARTBEAT_INTERVAL_SEC] = heartbeatIntervalSec.coerceIn(10, 600)
+            prefs[Keys.MAX_PER_MINUTE] = maxPerMinute.coerceIn(1, 120)
+            prefs[Keys.MAX_PER_HOUR] = maxPerHour.coerceIn(1, 3600)
+            prefs[Keys.FORWARD_INBOUND] = forwardInbound
+        }
+    }
+
+    suspend fun updatePreferredSim(subscriptionId: Int) {
+        context.gatewayDataStore.edit { it[Keys.PREFERRED_SIM_SUB_ID] = subscriptionId }
+    }
+
+    suspend fun updateEnrollmentStatus(status: EnrollmentStatus) {
+        context.gatewayDataStore.edit { it[Keys.ENROLLMENT_STATUS] = status.name }
+    }
+
+    suspend fun updateGatewayRunning(running: Boolean) {
+        context.gatewayDataStore.edit { it[Keys.IS_GATEWAY_RUNNING] = running }
+    }
+
+    suspend fun recordHeartbeatResult(ok: Boolean, error: String?) {
+        context.gatewayDataStore.edit { prefs ->
+            prefs[Keys.LAST_HEARTBEAT_AT] = System.currentTimeMillis()
+            prefs[Keys.LAST_HEARTBEAT_OK] = ok
+            if (error == null) {
+                prefs.remove(Keys.LAST_HEARTBEAT_ERROR)
+            } else {
+                prefs[Keys.LAST_HEARTBEAT_ERROR] = error
+            }
+        }
+    }
+}

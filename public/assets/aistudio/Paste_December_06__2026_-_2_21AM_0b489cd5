@@ -1,0 +1,1956 @@
+ALO EDUCATION — ENTERPRISE UNIFIED COUNSELOR WHATSAPP, SOCIAL MEDIA & COMMUNICATION OPERATING SYSTEM
+MASTER DEVELOPMENT, INTEGRATION, SECURITY, HOSTINGER PRODUCTION & END-TO-END VERIFICATION SPECIFICATION
+Project: Existing ALO Education CRM Module: Unified Communication OS Primary Users: Counselors, Employees, Branch Managers, Admins, Application Team, Finance, Marketing, COO, CEO, Chairman/OWNER and Super Admin Deployment Environment: Existing live Hostinger production environment Timezone: Asia/Dhaka Primary Languages: Bangla, English and Banglish Development Standard: Production-grade, secure, modular, maintainable, testable and fully integrated.
+
+PART 1 — NON-NEGOTIABLE DEVELOPMENT INSTRUCTIONS
+1.1 Existing Project Integration
+This is NOT a new standalone CRM.
+You must implement the complete communication system inside the existing ALO Education project.
+Before making any changes:
+1. Identify the actual GitHub repository and current production branch.
+2. Inspect the complete project directory.
+3. Identify the actual framework and language.
+4. Identify PHP, Node.js, Composer, npm and other runtime versions.
+5. Identify the existing database engine and version.
+6. Inspect existing database tables, indexes, constraints and relationships.
+7. Inspect authentication and session management.
+8. Inspect employee accounts and role hierarchy.
+9. Inspect branch management.
+10. Inspect existing student records and Student ID generation.
+11. Inspect existing lead management.
+12. Inspect existing counselor assignment logic.
+13. Inspect existing communication and WhatsApp modules.
+14. Inspect existing file upload and document storage.
+15. Inspect notification and task systems.
+16. Inspect existing Cron Jobs and scheduled tasks.
+17. Inspect Hostinger deployment configuration.
+18. Identify every existing API endpoint and frontend route relevant to this module.
+Produce a technical compatibility report before implementation.
+1.2 Preserve Existing Production Infrastructure
+STRICT RULES:
+* Do not create a second student database.
+* Do not create duplicate employee accounts.
+* Do not create a separate authentication system.
+* Do not replace existing CRM functionality.
+* Do not reset existing passwords.
+* Do not change existing Super Admin access.
+* Do not delete existing tables.
+* Do not drop existing columns.
+* Do not truncate tables.
+* Do not overwrite production environment variables.
+* Do not expose production credentials.
+* Do not overwrite existing document storage.
+* Do not introduce destructive migrations.
+* Do not run prisma db push --accept-data-loss.
+* Do not execute unapproved production database migrations.
+* Do not restart unrelated production applications.
+* Do not change DNS, Nginx, Cloudflare or domain configuration unnecessarily.
+Use additive migrations and backward-compatible integration.
+If an existing table already performs the same function, extend it instead of creating a competing table.
+Every migration must have:
+* Migration ID
+* Purpose
+* Existing schema inspection
+* Before/after schema
+* Rollback strategy
+* Data preservation verification
+* Foreign-key validation
+* Index validation
+* Migration execution report
+Do not claim that a feature is complete merely because its database table exists.
+1.3 Chairman / OWNER Governance
+Integrate the module into the existing ALO governance hierarchy.
+The Chairman/OWNER is the final governance authority.
+Preserve the existing OWNER approval rules if the project uses OWNER as its authoritative role.
+SUPER_ADMIN must not bypass OWNER approval.
+Require appropriate OWNER/Chairman approval before:
+* Production releases.
+* Paid provider subscriptions.
+* New paid API services.
+* Legal or contractual commitments.
+* External services requiring sensitive personal information.
+* Major changes to communication privacy policies.
+* Changes to official ALO WhatsApp number ownership.
+* Changes to official sender identities.
+* Changes to document sharing policies.
+* High-risk database operations.
+* Changes to the production backup or recovery strategy.
+Super Admin may configure approved services and manage normal operations within granted permissions.
+Every approval must have an immutable audit record.
+
+PART 2 — UNIFIED COMMUNICATION ARCHITECTURE
+2.1 One Central Communication System
+Build one centralized communication platform.
+A counselor must not need to open separate applications or dashboards to communicate with students.
+All supported channels must use a shared conversation engine.
+Channels:
+1. WhatsApp Business Cloud API.
+2. SMS.
+3. Website Live Chat.
+4. Email.
+5. Facebook Page Inbox.
+6. Instagram Direct Messages.
+7. Facebook Messenger.
+8. Student Portal Messages.
+9. Partner Portal Messages.
+10. Internal CRM Messages.
+11. Future approved communication channels.
+Create a modular provider architecture.
+Suggested structure:
+* CommunicationProviderInterface
+* WhatsAppCloudProvider
+* FacebookMessengerProvider
+* InstagramMessagingProvider
+* SmsProviderInterface
+* EmailProviderInterface
+* WebsiteChatProvider
+* StudentPortalProvider
+* PartnerPortalProvider
+Each provider must implement appropriate methods:
+* connect()
+* disconnect()
+* validateCredentials()
+* getConnectionStatus()
+* receiveWebhook()
+* sendMessage()
+* sendMedia()
+* markAsRead()
+* fetchConversation()
+* normalizeInboundMessage()
+* normalizeOutboundMessage()
+* getDeliveryStatus()
+* handleProviderError()
+* refreshToken()
+* healthCheck()
+Use a shared canonical communication model.
+Provider-specific data must not be lost when normalized.
+Store:
+* Internal conversation ID.
+* Internal message ID.
+* Channel.
+* Provider.
+* Provider account ID.
+* Provider conversation ID.
+* Provider message ID.
+* Sender identity.
+* Receiver identity.
+* Student ID.
+* Lead ID.
+* Partner ID.
+* Assigned counselor ID.
+* Branch ID.
+* Message body.
+* Message type.
+* Attachment metadata.
+* Provider timestamp.
+* Received timestamp.
+* Sent timestamp.
+* Delivery status.
+* Read status.
+* Reply relationship.
+* AI-generated status.
+* Human-approved status.
+* Automation status.
+* Consent status.
+* Message origin.
+* Audit metadata.
+A provider message ID must be unique within its provider/account scope.
+2.2 Unified Inbox Routes
+Create or integrate:
+/counselor/whatsapp
+/counselor/social-inbox
+/counselor/conversations
+/counselor/contacts
+/counselor/follow-ups
+/counselor/templates
+/counselor/tasks
+/counselor/analytics
+/admin/communication
+/admin/communication/providers
+/admin/communication/templates
+/admin/communication/automation
+/admin/communication/security
+/admin/communication/analytics
+/super-admin/communication-center
+/super-admin/communication/providers
+/super-admin/communication/numbers
+/super-admin/communication/audit
+/super-admin/communication/approvals
+Do not create duplicate routes if equivalent existing routes are already present. Extend the existing routes.
+2.3 Unified Inbox User Interface
+Create a professional, responsive three-panel inbox.
+Left Panel: Conversation Navigation
+Show:
+* All conversations.
+* My assigned conversations.
+* Unassigned queue.
+* New messages.
+* Unread messages.
+* Pending replies.
+* AI-managed conversations.
+* Human-managed conversations.
+* Waiting for student.
+* Waiting for counselor.
+* Escalated conversations.
+* Urgent conversations.
+* Complaint conversations.
+* Follow-up due.
+* Resolved conversations.
+* Archived conversations.
+Channel filters:
+* WhatsApp.
+* SMS.
+* Facebook.
+* Instagram.
+* Messenger.
+* Email.
+* Website Chat.
+* Student Portal.
+* Partner Portal.
+Additional filters:
+* Branch.
+* Counselor.
+* Employee.
+* Student ID.
+* Lead ID.
+* Country.
+* Application status.
+* Priority.
+* Date.
+* SLA status.
+* Language.
+* Conversation tags.
+Middle Panel: Conversation Workspace
+Display:
+* Student/contact name.
+* Student ID.
+* Lead ID.
+* Profile picture.
+* Contact number.
+* Channel icon.
+* Assigned counselor.
+* Branch.
+* Conversation status.
+* Unread indicator.
+* SLA countdown.
+* AI/human mode.
+* Last message time.
+Message composer must support:
+* Text.
+* Emoji.
+* Images.
+* PDF.
+* Documents.
+* Audio.
+* Video where provider supports it.
+* Voice notes where supported.
+* Approved templates.
+* Quick replies.
+* Internal notes.
+* Message translation.
+* Reply to a specific message.
+* Attachment preview.
+* File validation.
+* Send status.
+Show clear states:
+* Sending.
+* Sent.
+* Delivered.
+* Read.
+* Failed.
+* Retrying.
+* Expired.
+* Blocked by policy.
+Never show a message as delivered merely because the local database insert succeeded.
+Right Panel: Student CRM Context
+Show:
+* Student profile.
+* Student ID.
+* Phone numbers.
+* Email.
+* Country preference.
+* Course preference.
+* University preference.
+* Intake.
+* Education history.
+* Application status.
+* Document status.
+* Payment status subject to permissions.
+* Assigned counselor.
+* Branch.
+* Lead source.
+* Previous communication history.
+* Pending tasks.
+* Upcoming follow-ups.
+* Recent timeline events.
+Actions:
+* Open student profile.
+* Create lead.
+* Link existing student.
+* Change counselor.
+* Assign branch.
+* Create task.
+* Schedule follow-up.
+* Add internal note.
+* Request document.
+* View documents.
+* Escalate conversation.
+* Close conversation.
+All actions must use existing CRM services and permission checks.
+
+PART 3 — COMPLETE WHATSAPP BUSINESS INTEGRATION
+3.1 Official Meta API Only
+Use official WhatsApp Business Platform Cloud API.
+Do not use:
+* WhatsApp Web scraping.
+* Browser automation.
+* Unofficial WhatsApp libraries.
+* Personal-account session automation.
+* QR-based unofficial account connection.
+* Fake sender identities.
+* Number spoofing.
+Use Meta's official API documentation and currently supported Graph API version.
+Store Graph API version in configuration.
+Do not hardcode an outdated API version throughout the codebase.
+3.2 Official ALO WhatsApp Number Pool
+Preserve this exact number pool:
+01805020100 — ALO Main / Complaint / Follow-up.
+01805020101 — COO / 24/7 Urgent Support.
+01805020102 through 01805020119 — Employee WhatsApp numbers.
+Total: 20 numbers.
+Every number must have:
+* Phone number.
+* Normalized phone number.
+* Display name.
+* Owner type.
+* Employee owner.
+* Branch.
+* Department.
+* WhatsApp phone_number_id.
+* WhatsApp Business Account ID.
+* Connection status.
+* Default sender status.
+* Complaint status.
+* Follow-up status.
+* 24/7 support status.
+* Active status.
+* Last health check.
+Important:
+A number is not considered Cloud API connected until Meta has actually registered it and the required phone_number_id is configured.
+Never claim that all 20 numbers are connected just because the records were seeded.
+3.3 Sender Routing
+Implement these rules:
+Main number:
+01805020100
+* Main ALO WhatsApp.
+* Default automation sender.
+* Complaint sender.
+* Follow-up sender.
+* Default welcome sender.
+COO number:
+01805020101
+* 24/7 urgent support.
+* COO escalation.
+* Emergency contact.
+Employee numbers:
+01805020102–01805020119
+* Use employee sender only when the number is genuinely connected to Cloud API.
+* Otherwise send through 01805020100.
+* Record the employee's internal identity in CRM.
+* Never misrepresent the actual external sender.
+Routing must be configurable by Super Admin within governance rules.
+3.4 Webhook Processing
+Implement:
+GET webhook verification.
+POST webhook processing.
+GET:
+* Read hub.mode.
+* Read hub.verify_token.
+* Read hub.challenge.
+* Compare securely.
+* Return challenge only when valid.
+* Return 403 otherwise.
+POST:
+* Read raw request body.
+* Verify Meta signature using the configured App Secret and HMAC-SHA256 signature.
+* Reject invalid signatures.
+* Validate event structure.
+* Identify WABA and phone_number_id.
+* Parse sender.
+* Parse message ID.
+* Parse timestamp.
+* Parse contact profile.
+* Parse text.
+* Parse media.
+* Parse reactions where available.
+* Parse delivery events.
+* Parse read events.
+* Parse failure events.
+* Parse template status events where subscribed.
+Webhook processing must be idempotent.
+Use unique provider event/message identifiers.
+Return HTTP 200 quickly after durable receipt.
+Process expensive work asynchronously through the supported job mechanism.
+Never discard an inbound event silently.
+Implement webhook retry safety and failed-event recovery.
+3.5 Message Types
+Support:
+* Text.
+* Image.
+* Document.
+* Audio.
+* Video.
+* Sticker where supported.
+* Location where supported.
+* Contact card where supported.
+* Interactive button replies.
+* List replies.
+* Template messages.
+* Unknown message types.
+Store unsupported events and show an understandable handover message.
+3.6 WhatsApp Policy Enforcement
+Implement a provider-policy service.
+Track the last qualifying customer message and the applicable customer-service window.
+Within the allowed messaging window, permit the applicable free-form response types.
+Outside the window:
+* Use approved templates where permitted.
+* Validate template approval status.
+* Validate language.
+* Validate template category.
+* Validate parameters.
+* Respect opt-in and applicable messaging policy.
+Never assume an AI-generated free-form message can always be sent.
+Record policy blocks with a clear reason.
+
+PART 4 — FACEBOOK, INSTAGRAM AND MESSENGER
+4.1 Facebook Page Inbox
+Integrate official Meta Messenger Platform.
+Support:
+* Page authorization.
+* Page selection.
+* Secure Page token storage.
+* Webhook subscription.
+* Incoming messages.
+* Outgoing messages.
+* Text.
+* Supported attachments.
+* Conversation assignment.
+* Read/delivery events where available.
+* Human takeover.
+* AI suggestions.
+* Conversation tags.
+* Provider error handling.
+Required permissions and App Review must be checked against the current Meta documentation.
+4.2 Instagram Inbox
+Support eligible Instagram Professional accounts.
+Account connection must:
+1. Start the official authorization flow.
+2. Request only necessary permissions.
+3. Validate OAuth state.
+4. Securely store authorized tokens.
+5. Verify account ownership and required linked assets.
+6. Subscribe to the required webhooks.
+7. Perform a real connection test.
+8. Display the actual connection status.
+Support:
+* Incoming Instagram DMs.
+* Text.
+* Supported media.
+* Message replies.
+* Conversation history.
+* Assignment.
+* Tags.
+* AI reply suggestions.
+* Human takeover.
+Do not promise that personal Instagram accounts can be connected using the same permissions as Professional accounts.
+4.3 Messenger Policy
+Enforce applicable messaging windows, human-agent permissions and special message restrictions.
+The system must not bypass Meta's messaging policies.
+If a message cannot be sent, show:
+* Provider error.
+* Policy restriction.
+* Required permission.
+* Required user action.
+* Retry eligibility.
+4.4 Social Comment Integration
+As an additional feature, build a separate social engagement module for eligible APIs:
+* Facebook Page comments.
+* Instagram comments.
+* Comment moderation.
+* Approved replies.
+* Lead creation from eligible interactions.
+* Campaign/source tracking.
+Comment-to-DM workflows must only operate where Meta permits them.
+
+PART 5 — SMS, EMAIL, WEBSITE CHAT AND PORTAL
+5.1 SMS
+Build an SMS provider adapter architecture.
+Support configurable providers selected by Super Admin.
+Features:
+* Inbound SMS webhook.
+* Outbound SMS.
+* Delivery receipts.
+* Sender ID management.
+* Unicode Bangla messages.
+* Multipart SMS accounting.
+* Message length estimation.
+* Cost estimation.
+* Delivery failures.
+* Retry.
+* Opt-out handling.
+* Rate limiting.
+* Provider balance monitoring where supported.
+Do not invent a connected SMS provider.
+A provider is connected only after credentials, sender identity and live delivery testing succeed.
+5.2 Email
+Support:
+* SMTP.
+* Approved email API providers.
+* Inbound email ingestion where supported.
+* Email threading.
+* Reply-to headers.
+* Attachments.
+* HTML and text alternatives.
+* Delivery events.
+* Bounce handling.
+* Complaint handling.
+* Unsubscribe management.
+* Email templates.
+* Internal notes.
+Use the existing ALO email infrastructure where available.
+Hostinger server-based email limits must be checked before selecting direct SMTP for high-volume communication.
+5.3 Website Live Chat
+Build an embeddable ALO Education website chat widget.
+Features:
+* Guest visitor mode.
+* Consent notice.
+* Visitor session.
+* Visitor identity.
+* Existing student lookup.
+* Lead creation.
+* File attachments.
+* Bangla/English.
+* AI welcome.
+* Human takeover.
+* Offline response.
+* Working-hour status.
+* Typing indicator where supported.
+* Message history.
+* Conversation transfer.
+Use secure session tokens and rate limiting.
+Do not expose internal CRM APIs or database credentials in the widget.
+5.4 Student Portal
+Integrate existing Student Portal messaging.
+Student can:
+* Message assigned counselor.
+* View authorized communication history.
+* Upload documents.
+* Receive application updates.
+* Receive approved notifications.
+* Ask questions.
+* Request a call.
+* Request urgent support.
+Students must only access their own authorized records.
+5.5 Partner Portal
+Support partner communication.
+Preserve:
+PARTNER_ONLY communication mode.
+If communication_mode = PARTNER_ONLY:
+* Do not expose direct student contact to unauthorized counselors.
+* Route updates to the partner.
+* Apply SLA to the partner conversation.
+* Send follow-ups to the authorized partner.
+* Preserve student document confidentiality.
+* Maintain partner application attribution.
+* Preserve commission tracking.
+
+PART 6 — STUDENT, LEAD AND CONTACT INTELLIGENCE
+6.1 Unified Contact Resolution
+Every incoming message must pass through ContactResolutionService.
+Lookup order:
+1. Existing provider contact mapping.
+2. Normalized phone number.
+3. Existing student record.
+4. Existing lead record.
+5. Existing partner or parent contact where applicable.
+6. New lead/contact creation.
+Do not merge two people merely because they share a phone number.
+Handle:
+* Family shared numbers.
+* Parent and student relationships.
+* Duplicate leads.
+* Multiple channel identities.
+* Changed phone numbers.
+* Multiple email addresses.
+* Verified versus unverified contacts.
+Require human review for ambiguous identity matches.
+6.2 Automatic Student ID
+Preserve the specified Student ID format:
+AE-20230000
+However, inspect the current production Student ID sequence before implementation.
+Do not create duplicate IDs.
+Use a transaction-safe sequence generator.
+Do not derive IDs from a simple count of existing records.
+New WhatsApp lead workflow:
+1. Receive first message.
+2. Normalize sender phone.
+3. Resolve contact.
+4. Check existing student.
+5. Check existing lead.
+6. Create contact if missing.
+7. Create lead if appropriate.
+8. Create student profile only if the existing CRM business rules authorize it.
+9. Generate a unique Student ID using the existing sequence strategy.
+10. Link lead, student and conversation.
+11. Save the source as WhatsApp AI.
+12. Save the first-contact channel.
+13. Record audit event.
+14. Send approved welcome message if eligible.
+Do not create a fully admitted or verified student merely because someone sends a WhatsApp message.
+Maintain lifecycle distinctions between:
+* Visitor.
+* Prospect.
+* Lead.
+* Qualified lead.
+* Student applicant.
+* Enrolled student.
+* Active student.
+* Former student.
+6.3 Student Portal Invitation
+Support secure portal invitation.
+Requirements:
+* Cryptographically secure random token.
+* Token hash in database.
+* Expiry.
+* Single-use activation.
+* Revocation.
+* Rate limiting.
+* Password setup.
+* Existing authentication integration.
+* No password in WhatsApp.
+* No permanent bearer link.
+* Audit logging.
+
+PART 7 — AI COUNSELOR ENGINE
+7.1 Provider-Independent AI Gateway
+Build:
+AICommunicationGateway
+Provider adapters:
+* OpenRouter.
+* Gemini.
+* OpenAI.
+* Approved self-hosted models.
+* Other future approved providers.
+Provider selection must be configurable.
+Do not hardcode API keys.
+Do not assume free models are permanently available.
+Support:
+* Model selection.
+* Fallback.
+* Timeout.
+* Retry.
+* Token usage.
+* Cost tracking.
+* Request logging.
+* Provider health.
+* Rate limits.
+* Model-specific settings.
+Sensitive student data must not be sent to an external AI provider without the appropriate OWNER-approved privacy configuration.
+7.2 AI Counselor Functions
+AI can:
+* Welcome students.
+* Understand Bangla.
+* Understand English.
+* Understand Banglish.
+* Detect language.
+* Translate messages.
+* Answer approved general study-abroad questions.
+* Collect lead details.
+* Identify country preference.
+* Identify course preference.
+* Identify intake.
+* Explain approved service procedures.
+* Request documents.
+* Summarize conversations.
+* Suggest replies.
+* Detect urgency.
+* Detect complaints.
+* Recommend counselor assignment.
+* Generate follow-up drafts.
+* Summarize student history.
+* Suggest CRM actions.
+7.3 AI Safety
+AI must never:
+* Guarantee admission.
+* Guarantee a visa.
+* Invent university policies.
+* Invent scholarship availability.
+* Invent application deadlines.
+* Invent payment receipts.
+* Claim a document is verified without human verification.
+* Ask for OTP.
+* Ask for passwords.
+* Ask for full payment-card details.
+* Pretend to be a specific human employee.
+* Approve financial transactions.
+* Change verified student records without authorization.
+* Send sensitive documents without permission.
+Use approved knowledge sources.
+Show source references where possible.
+For uncertain answers, AI must say that a counselor needs to verify the information.
+7.4 AI Approval and Human Takeover
+Conversation modes:
+* AI Disabled.
+* AI Suggestion Only.
+* AI Reply Pending Approval.
+* AI Auto Reply.
+* Human Managed.
+* Human Takeover.
+* Escalated.
+Counselor approval interface:
+* Approve.
+* Edit and Approve.
+* Reject.
+* Regenerate.
+* Take Over.
+* Escalate.
+Every AI-generated message must retain:
+* Model/provider.
+* Model version.
+* Generation timestamp.
+* Prompt version.
+* Approval status.
+* Approving employee.
+* Final sent content.
+* Provider message ID.
+Human takeover must immediately prevent unauthorized AI auto-replies until the conversation is explicitly returned to AI mode.
+
+PART 8 — UNIFIED INBOX FEATURES
+Implement every feature below.
+1. Assigned conversations.
+2. Unassigned queue.
+3. Student ID lookup.
+4. Lead creation from chat.
+5. AI suggested replies.
+6. Counselor approval.
+7. Human takeover.
+8. SLA timer.
+9. Unread count.
+10. Internal notes.
+11. Document upload from messages.
+12. Message templates.
+13. Quick replies.
+14. Bangla/English language switching.
+15. After-office AI auto reply.
+16. Channel filtering.
+17. Conversation search.
+18. Student profile preview.
+19. Lead profile preview.
+20. Conversation assignment.
+21. Branch transfer.
+22. Employee transfer.
+23. Conversation tagging.
+24. Priority management.
+25. Complaint detection.
+26. Urgent support detection.
+27. Follow-up scheduling.
+28. Conversation closure.
+29. Reopening.
+30. Message retry.
+31. Delivery status.
+32. Read status.
+33. Attachment preview.
+34. Internal-only comments.
+35. Conversation summary.
+36. Duplicate contact detection.
+37. Customer consent status.
+38. Opt-out status.
+39. Conversation export subject to permission.
+40. Conversation audit history.
+41. Message reaction where supported.
+42. Reply-to-message threading.
+43. Message translation.
+44. Customer satisfaction survey.
+45. Counselor performance tracking.
+46. Channel connection status.
+47. Provider error visibility.
+48. Offline queue visibility.
+49. Escalation history.
+50. Conversation merge with audit and identity validation.
+
+PART 9 — EMPLOYEE RBAC AND BRANCH ACCESS
+9.1 Roles
+Preserve and integrate existing roles:
+* chairman / owner
+* super_admin
+* admin
+* ceo
+* coo
+* branch_manager
+* counselor
+* application_team
+* finance
+* marketing
+* employee
+* student
+* partner
+Do not duplicate existing role definitions.
+9.2 Permission Categories
+Communication:
+* communication.view_all
+* communication.view_branch
+* communication.view_assigned
+* communication.reply
+* communication.assign
+* communication.transfer
+* communication.close
+* communication.reopen
+* communication.export
+* communication.internal_note
+WhatsApp:
+* whatsapp.view_all
+* whatsapp.view_branch
+* whatsapp.view_assigned
+* whatsapp.reply
+* whatsapp.reply_all
+* whatsapp.ai_toggle
+* whatsapp.numbers.view
+* whatsapp.numbers.manage
+* whatsapp.numbers.api_config
+* whatsapp.templates.manage
+* whatsapp.analytics.view_all
+Social:
+* social.facebook.view
+* social.facebook.reply
+* social.instagram.view
+* social.instagram.reply
+* social.accounts.manage
+* social.comments.moderate
+SMS:
+* sms.view
+* sms.reply
+* sms.settings.manage
+* sms.analytics.view
+Email:
+* email.view
+* email.reply
+* email.templates.manage
+* email.settings.manage
+AI:
+* ai.suggest
+* ai.approve
+* ai.auto_reply.manage
+* ai.provider.manage
+* ai.prompt.manage
+* ai.analytics.view
+SLA:
+* sla.view
+* sla.manage
+* sla.escalate
+* sla.resolve
+* sla.alarm.view
+* sla.alarm.resolve
+Documents:
+* documents.view
+* documents.upload
+* documents.download
+* documents.share
+* documents.verify
+* documents.security.manage
+Audit:
+* audit.view
+* audit.export
+* audit.approve_deletion
+9.3 Enforcement
+Backend permission enforcement is mandatory.
+Hidden buttons are not security.
+Every API endpoint must validate:
+* Authentication.
+* Role.
+* Permission.
+* Branch.
+* Assignment.
+* Student ownership.
+* Partner communication mode.
+* Resource-level access.
+An employee must not access another branch's private records by modifying a URL or API request.
+Unauthorized requests must return HTTP 403.
+Record denied access attempts.
+
+PART 10 — SLA AND ESCALATION ENGINE
+10.1 Office Hours
+Default:
+Timezone: Asia/Dhaka.
+Saturday–Thursday.
+09:00–18:00.
+Friday closed.
+All office hours must be configurable by authorized administrators.
+Support branch-specific schedules and holidays.
+Use timezone-aware date calculations.
+Do not calculate business minutes as simple elapsed minutes when the SLA policy specifies working hours.
+10.2 SLA Workflow
+Stage 1:
+Student sends a message.
+Start the SLA timer.
+Assigned counselor receives notification.
+If no authorized reply within 30 minutes:
+* Notify Branch Manager.
+* Create manager task.
+* Escalate conversation.
+* Show warning badge.
+Stage 2:
+If Branch Manager does not reply within another 20 minutes:
+* Notify CEO/Super Admin according to the configured hierarchy.
+* Create urgent task.
+* Show urgent badge.
+Stage 3:
+If CEO/Super Admin does not reply within another 10 minutes:
+* Activate global dashboard alarm.
+* Notify authorized leadership.
+* Show conversation link.
+* Show student identity subject to access permissions.
+* Record global alarm event.
+10.3 SLA Rules
+* Only qualifying human replies resolve human-response SLA.
+* AI acknowledgements must not falsely resolve human-response SLA.
+* A provider API acceptance is not proof of customer delivery.
+* Track the actual outbound reply state.
+* Recalculate deadlines if the working calendar changes.
+* Prevent duplicate escalation events.
+* Pause only when an authorized policy permits it.
+* Resume correctly after pause.
+* Track each escalation stage separately.
+* Resolve associated tasks after authorized resolution.
+* Preserve the entire escalation history.
+10.4 Global Alarm
+Show global alarm on all authorized dashboards.
+Message:
+"Urgent ALO student communication is awaiting a response."
+Actions:
+* Open conversation.
+* Assign counselor.
+* Take over.
+* Escalate.
+* Resolve.
+Browser sound must be optional and require user interaction/browser permission where necessary.
+
+PART 11 — URGENT 24/7 SUPPORT
+Official number:
+01805020101
+Detect urgent requests involving:
+* Emergency.
+* Urgent help.
+* Immediate assistance.
+* CEO.
+* COO.
+* Complaint.
+* Payment issue.
+* Application deadline.
+* Visa emergency.
+* Call me now.
+* Serious problem.
+* 24/7 service.
+* জরুরি।
+* এখনই দরকার।
+* অভিযোগ।
+* সমস্যা।
+* কাউকে দরকার।
+Do not rely only on keywords.
+Use a combination of keyword rules, intent classification and human review.
+When an urgent request is detected:
+1. Tag conversation.
+2. Set 24/7 support requested.
+3. Share the official support number.
+4. Notify COO.
+5. Notify authorized Super Admin/leadership.
+6. Create urgent task.
+7. Record the event.
+8. Preserve the conversation.
+9. Apply the appropriate escalation policy.
+Bangla response:
+"আপনার বিষয়টি জরুরি হলে আমাদের 24/7 support number-এ যোগাযোগ করুন: 01805020101। একই সাথে আমরা আপনার বিষয়টি COO/Super Admin টিমকে জানিয়ে দিচ্ছি।"
+English response:
+"If your matter is urgent or you need 24/7 support, please contact our 24/7 support number: 01805020101. We are also notifying the COO/Super Admin team about your case."
+Never expose private employee contact lists.
+
+PART 12 — FOLLOW-UP AUTOMATION
+Preserve the existing follow-up schedule:
+Day 3.
+Day 7.
+Day 14.
+Day 21.
+Day 25.
+Day 30.
+All WhatsApp follow-ups use:
+01805020100.
+Create configurable sequences for:
+* New lead.
+* Qualified lead.
+* Country selection.
+* Course selection.
+* Application started.
+* Documents pending.
+* Offer received.
+* CAS pending.
+* Visa preparation.
+* Visa decision.
+* Enrollment.
+* Inactive lead.
+Rules:
+* Do not send duplicate follow-ups.
+* Respect consent.
+* Respect opt-out.
+* Respect channel policies.
+* Respect office-hour rules.
+* Use approved templates when required.
+* Pause generic sequences when the application lifecycle changes.
+* Resume only according to configured business rules.
+* Stop after STOP or an equivalent clear opt-out request.
+* START must only reactivate where the user's consent and provider rules permit it.
+* Preserve all sent/failed attempts.
+* Prevent simultaneous duplicate Cron executions.
+Support per-channel frequency caps.
+Allow Super Admin to edit templates and sequences.
+Require appropriate OWNER approval for high-impact policy changes.
+
+PART 13 — DOCUMENT MANAGEMENT AND AI EXTRACTION
+13.1 Supported Documents
+* Passport.
+* Academic certificate.
+* Transcript.
+* IELTS.
+* PTE.
+* TOEFL.
+* Bank statement.
+* Sponsor documents.
+* CV.
+* SOP.
+* Offer letter.
+* CAS.
+* Visa refusal letter.
+* Other application documents.
+13.2 Secure Upload
+All documents must be stored outside the public web root in private storage.
+Use:
+* Randomized storage names.
+* Original filename metadata.
+* MIME validation.
+* File signature validation.
+* Size limits.
+* Malware scanning where available.
+* Access control.
+* Private download endpoint.
+* Short-lived signed download authorization.
+* Download audit log.
+* Encryption at rest where supported.
+* Retention policy.
+Do not trust file extensions.
+Prevent path traversal.
+Prevent executable uploads.
+Do not expose direct public file URLs.
+13.3 AI Document Extraction
+Implement:
+DocumentAIExtractionService.
+Extract supported fields from:
+* Passport.
+* Academic documents.
+* Test certificates.
+* Financial documents.
+* CV.
+* Offer letters.
+* CAS.
+* Other approved types.
+Store:
+* Extracted JSON.
+* Field-level confidence.
+* Source document reference.
+* OCR provider.
+* Extraction time.
+* Processing status.
+* Review status.
+* Mismatch flags.
+Never invent missing fields.
+Never overwrite verified student data automatically.
+Require human review before applying sensitive profile changes.
+OCR failure must not block document upload.
+13.4 Document Sharing Protection
+Before sending a document:
+1. Identify document owner.
+2. Identify recipient.
+3. Verify recipient identity.
+4. Verify student relationship.
+5. Check partner authorization.
+6. Check document classification.
+7. Check sharing policy.
+8. Record approval if required.
+9. Send through the authorized provider.
+10. Record provider delivery status.
+Unauthorized sharing must be blocked or handled under an explicitly configured warning policy.
+Create security incidents.
+Notify Branch Manager and authorized leadership.
+Important limitation:
+CRM can control and audit sharing performed through CRM. It cannot guarantee detection of an employee manually forwarding a document outside the system using a personal device.
+
+PART 14 — IMMUTABLE COMMUNICATION AND AUDIT HISTORY
+Every incoming and outgoing message must be saved.
+Every message must be connected to:
+1. Communication record.
+2. Conversation history.
+3. Student timeline.
+4. Lead timeline if no student exists.
+5. Channel history.
+6. Counselor activity log.
+7. Provider delivery event history.
+8. Audit log.
+Preserve original provider message IDs.
+Preserve the original message payload where legally and operationally appropriate, with sensitive fields redacted or encrypted.
+Do not allow counselors to hard-delete messages.
+Use append-only event records.
+Corrections must create new versions or correction events.
+Deletion requests must be reviewed through the existing governance workflow.
+Maintain:
+* Created by.
+* Modified by.
+* Deleted/hidden request.
+* Approved by.
+* Approval reason.
+* Timestamp.
+* IP address where appropriate.
+* User agent where appropriate.
+* Previous version.
+* New version.
+Never describe an audit log as immutable if ordinary application users or database administrators can silently rewrite it.
+Use restricted database permissions, append-only audit storage and tamper-evident hash chaining where practical.
+Implement backup and integrity verification.
+
+PART 15 — DATABASE DESIGN
+First inspect the existing schema.
+Reuse existing tables wherever appropriate.
+Do not create parallel versions of existing students, leads, users, tasks or documents.
+Required logical data domains:
+Core communication
+* communication_channels
+* communication_providers
+* communication_accounts
+* communication_conversations
+* communication_messages
+* communication_message_events
+* communication_contact_identities
+* communication_assignments
+* communication_tags
+* communication_notes
+* communication_templates
+* communication_quick_replies
+* communication_delivery_attempts
+WhatsApp
+* alo_whatsapp_numbers
+* whatsapp_number_assignments
+* whatsapp_routing_rules
+* whatsapp_number_audit_logs
+* whatsapp_followup_schedule
+* whatsapp_sla_events
+* whatsapp_failed_jobs
+* whatsapp_templates
+* whatsapp_contacts
+Social and integrations
+* social_accounts
+* social_provider_connections
+* social_webhook_events
+* social_conversation_mappings
+AI
+* ai_reply_suggestions
+* ai_reply_approvals
+* ai_conversation_summaries
+* ai_provider_settings
+* ai_usage_records
+* ai_safety_events
+SLA and notifications
+* dashboard_notifications
+* dashboard_alarms
+* sla_policies
+* sla_events
+* notification_delivery_logs
+Documents
+* student_documents
+* document_ai_extractions
+* document_security_incidents
+* document_access_logs
+Governance
+* communication_approvals
+* communication_audit_logs
+* crm_delete_requests
+* conversation_note_versions
+Automation
+* communication_automation_rules
+* communication_automation_runs
+* communication_followup_sequences
+* communication_job_locks
+* communication_job_failures
+All tables must have suitable:
+* Primary keys.
+* Foreign keys where compatible.
+* Unique constraints.
+* Indexes.
+* Created/updated timestamps.
+* Status fields.
+* Appropriate retention fields.
+Use transactions for multi-table business operations.
+Use idempotency keys for provider events and outbound operations.
+For large tables, use cursor pagination.
+Avoid N+1 queries.
+Use database indexes based on real query patterns.
+Do not store secrets in plaintext.
+Do not assume MySQL supports every SQL syntax used by another database engine.
+
+PART 16 — API AND SERVICE LAYER
+Implement or extend the following services:
+* CommunicationRouterService
+* ConversationService
+* ContactResolutionService
+* MessagePersistenceService
+* MessageDeliveryService
+* WhatsAppCloudService
+* AloWhatsAppNumberService
+* FacebookMessengerService
+* InstagramMessagingService
+* SmsGatewayService
+* EmailCommunicationService
+* WebsiteChatService
+* StudentPortalMessageService
+* PartnerCommunicationService
+* AICommunicationGateway
+* AIReplyApprovalService
+* HumanTakeoverService
+* CommunicationAssignmentService
+* WhatsAppSlaService
+* SupportEscalationService
+* WhatsAppFollowupService
+* DocumentIngestionService
+* DocumentAIExtractionService
+* DocumentSecurityService
+* CommunicationAuditService
+* NotificationService
+* CommunicationHealthService
+* CommunicationAnalyticsService
+Required endpoint categories:
+* Webhook verification.
+* Webhook ingestion.
+* Conversation listing.
+* Conversation detail.
+* Message history.
+* Send message.
+* Send media.
+* Message status.
+* Assign conversation.
+* Transfer conversation.
+* Create lead.
+* Link student.
+* AI suggestion.
+* Approve AI reply.
+* Reject AI reply.
+* Toggle AI.
+* Human takeover.
+* Add note.
+* Create task.
+* Schedule follow-up.
+* Escalate.
+* Resolve.
+* Notifications.
+* SLA status.
+* Provider connection.
+* Provider health.
+* Template management.
+* Number management.
+* Document upload.
+* Document access.
+* Document sharing approval.
+* Analytics.
+* Audit history.
+Every API must implement:
+* Authentication.
+* Authorization.
+* CSRF where applicable.
+* Input validation.
+* Output validation.
+* Rate limiting.
+* Safe error handling.
+* Audit logging.
+* Idempotency where applicable.
+Webhook endpoints must implement provider-specific signature verification instead of browser CSRF.
+
+PART 17 — HOSTINGER PRODUCTION ARCHITECTURE
+This project will run on the existing Hostinger production environment.
+Do not assume VPS capabilities if the actual service is Web Hosting or Cloud Hosting.
+17.1 Pre-deployment Inspection
+Determine:
+* Hostinger hosting type.
+* Current PHP version.
+* Current Node.js version if applicable.
+* MySQL version.
+* PHP extensions.
+* SSH availability.
+* Cron availability.
+* Available process limits.
+* Memory limits.
+* File storage capacity.
+* Upload limits.
+* Request timeout.
+* Webhook accessibility.
+* SSL status.
+* Public document-root configuration.
+* Current backup status.
+17.2 Hosting-Compatible Processing
+For Web/Cloud Node.js hosting:
+* Do not depend on inbound WebSockets.
+* Do not depend on always-running background workers.
+* Do not launch permanent queue processes.
+* Do not assume Redis is available.
+* Do not assume custom ports are available.
+* Use bounded, short-running jobs.
+* Use Hostinger-supported Cron.
+* Use the existing supported runtime.
+For PHP projects:
+* Use CLI Cron if supported.
+* Use a durable database job queue.
+* Use bounded batches.
+* Use atomic job locks.
+* Use retries with backoff.
+* Ensure jobs exit cleanly.
+If the actual environment is Hostinger VPS, additional services may be considered only after inspecting the server.
+17.3 Cron Job Architecture
+Create separate logical tasks:
+* Webhook retry processing.
+* Failed message retry.
+* WhatsApp follow-up.
+* SLA monitoring.
+* Notification delivery.
+* Document extraction.
+* Cleanup.
+* Daily analytics.
+* Provider health checks.
+They may share a single scheduler/dispatcher if the hosting plan imposes Cron limits.
+Every task must:
+* Load configuration securely.
+* Acquire a lock.
+* Process a bounded batch.
+* Record start/end time.
+* Record processed count.
+* Record failed count.
+* Record execution duration.
+* Release its lock.
+* Exit safely.
+No infinite loops.
+No overlapping duplicate executions.
+17.4 Bangladesh Time and UTC
+Application timezone:
+Asia/Dhaka.
+Hostinger scheduled jobs use UTC.
+Convert all scheduled times correctly.
+Default office time:
+09:00–18:00 Asia/Dhaka.
+Default 10:00 follow-up schedule:
+04:00 UTC.
+SLA monitor:
+Every five minutes, subject to plan capability.
+Use UTC for stored timestamps and convert for user-facing displays.
+Test daylight/timezone handling in every date-based automation.
+17.5 Production Deployment
+Deployment must use a staged process:
+1. Inspect.
+2. Backup.
+3. Verify backup.
+4. Develop.
+5. Run static checks.
+6. Run unit tests.
+7. Run integration tests.
+8. Run staging tests.
+9. Prepare migration.
+10. Review migration.
+11. Obtain required approval.
+12. Deploy using a reversible release process.
+13. Run smoke tests.
+14. Verify webhook.
+15. Verify database integrity.
+16. Verify existing login.
+17. Verify existing CRM features.
+18. Monitor errors.
+19. Document rollback.
+Do not deploy unapproved changes directly to production.
+
+PART 18 — REAL-TIME UPDATES
+The UI must update without requiring a full-page refresh.
+Use a transport supported by the actual Hostinger environment:
+* Short polling.
+* Adaptive polling.
+* Long polling only where appropriate.
+* Server-Sent Events only after compatibility testing.
+* WebSocket only on infrastructure that explicitly supports inbound WebSockets.
+Recommended initial design:
+* Inbox list polling: approximately 5–10 seconds.
+* Active conversation polling: approximately 3–5 seconds.
+* SLA countdown: local UI timer synchronized with server deadlines.
+* Notifications: adaptive polling.
+* Pause unnecessary polling when the browser tab is inactive.
+Polling must not create excessive database load.
+Use since cursors and incremental updates.
+
+PART 19 — SECURITY AND PRIVACY
+Implement security controls based on OWASP application security guidance.
+Requirements:
+1. HTTPS.
+2. Secure cookies.
+3. HttpOnly.
+4. SameSite.
+5. CSRF.
+6. XSS prevention.
+7. SQL injection prevention.
+8. Prepared statements.
+9. Output encoding.
+10. SSRF protection.
+11. Webhook signature verification.
+12. OAuth state validation.
+13. PKCE where supported.
+14. Token encryption.
+15. Secret rotation.
+16. Login rate limiting.
+17. Session expiration.
+18. Role enforcement.
+19. Branch-level isolation.
+20. Resource ownership checks.
+21. File upload validation.
+22. Malware scanning where available.
+23. Private storage.
+24. Audit logs.
+25. PII minimization.
+26. Safe error messages.
+27. Security headers.
+28. API request limits.
+29. Webhook replay protection.
+30. Idempotency.
+31. Database backup.
+32. Restore verification.
+33. Dependency vulnerability checks.
+34. Secret scanning.
+35. Access revocation.
+Never log:
+* Access tokens.
+* Passwords.
+* Session cookies.
+* API keys.
+* Full sensitive document contents.
+* OTP.
+* Payment-card details.
+Build a communication security dashboard.
+Display:
+* Failed login attempts.
+* Unauthorized access attempts.
+* Invalid webhooks.
+* Token expiry.
+* Provider disconnection.
+* Suspicious document sharing.
+* High-volume messaging.
+* Failed deliveries.
+* Automation anomalies.
+
+PART 20 — DASHBOARD AND SUPER ADMIN CONTROL CENTER
+20.1 Counselor Dashboard
+Show:
+* Assigned conversations.
+* Unread messages.
+* Pending replies.
+* SLA countdown.
+* Overdue conversations.
+* Today's leads.
+* Follow-ups due.
+* AI suggestions pending approval.
+* Student documents pending review.
+* Performance summary.
+20.2 Branch Manager Dashboard
+Show:
+* Branch conversations.
+* Unassigned queue.
+* Counselor workload.
+* Overdue conversations.
+* SLA escalation.
+* Complaint cases.
+* Document security incidents.
+* Branch response performance.
+20.3 Admin Dashboard
+Show:
+* All permitted channel connections.
+* Provider health.
+* Employee assignments.
+* Automation status.
+* Message delivery performance.
+* Follow-up performance.
+* Usage.
+* Failed jobs.
+* Configuration status.
+20.4 COO/CEO Dashboard
+Show:
+* 24/7 urgent support.
+* Critical complaints.
+* CEO escalation.
+* Global alarms.
+* Unresolved high-priority cases.
+* Branch performance.
+* SLA compliance.
+* Leadership action queue.
+20.5 Super Admin Command Center
+Super Admin must control:
+* Channel providers.
+* Connected accounts.
+* WhatsApp number pool.
+* Sender assignments.
+* Social account connections.
+* SMS providers.
+* Email providers.
+* Web chat.
+* AI providers.
+* AI model selection.
+* AI prompts.
+* AI approval mode.
+* Templates.
+* Quick replies.
+* Follow-up sequences.
+* SLA policies.
+* Office hours.
+* Holiday calendar.
+* Branch routing.
+* Employee routing.
+* Role permissions.
+* Notification rules.
+* Document security policies.
+* Retention settings.
+* Webhook health.
+* Failed jobs.
+* API health.
+* Analytics.
+* Audit history.
+* Operational approvals.
+No visible setting should be decorative or non-functional.
+Every action must have a working backend implementation and audit trail.
+
+PART 21 — ANALYTICS AND PERFORMANCE
+Implement dashboards for:
+* Total conversations.
+* Conversations by channel.
+* Inbound messages.
+* Outbound messages.
+* First-response time.
+* Average response time.
+* Resolution time.
+* SLA compliance.
+* Escalation rate.
+* Unread messages.
+* Unassigned queue.
+* AI-assisted replies.
+* AI approval rate.
+* AI rejection rate.
+* Human takeover rate.
+* Follow-up conversion.
+* Lead creation.
+* Lead qualification.
+* Student conversion.
+* Counselor workload.
+* Branch performance.
+* Delivery success.
+* Delivery failure.
+* Provider errors.
+* Document processing.
+* Customer satisfaction.
+Filters:
+* Date range.
+* Branch.
+* Employee.
+* Counselor.
+* Channel.
+* Campaign.
+* Lead source.
+* Student lifecycle.
+* Country.
+* Application status.
+Use server-side aggregation.
+Do not expose private employee performance information to unauthorized users.
+
+PART 22 — AUTOMATION AND RULE ENGINE
+Create an admin-controlled workflow engine.
+Trigger examples:
+* New WhatsApp message.
+* New website chat.
+* New social message.
+* New email.
+* New lead.
+* Student replies.
+* No counselor response.
+* SLA threshold reached.
+* Document received.
+* Document verified.
+* Application started.
+* Offer received.
+* Payment event.
+* Complaint detected.
+* Urgent support detected.
+* Follow-up due.
+* Student inactive.
+Conditions:
+* Channel.
+* Branch.
+* Lead source.
+* Assigned employee.
+* Student status.
+* Country.
+* Language.
+* Priority.
+* Consent.
+* Office hours.
+* Application stage.
+Actions:
+* Assign counselor.
+* Create lead.
+* Create task.
+* Send approved response.
+* Request human approval.
+* Send approved template.
+* Schedule follow-up.
+* Pause sequence.
+* Notify manager.
+* Escalate.
+* Add tag.
+* Update authorized CRM status.
+* Create document review task.
+Each automation must support:
+* Enable/disable.
+* Test mode.
+* Execution history.
+* Error history.
+* Retry.
+* Duplicate prevention.
+* Approval requirement.
+* Version history.
+
+PART 23 — TESTING AND ACCEPTANCE CRITERIA
+Testing must prove actual behavior, not merely successful compilation.
+23.1 Code Quality
+Run applicable:
+* PHP syntax validation.
+* Composer validation.
+* PHP static analysis.
+* JavaScript/TypeScript type checking.
+* ESLint.
+* Unit tests.
+* Integration tests.
+* Database migration tests.
+* Security tests.
+* Browser E2E tests.
+* Production build.
+Do not suppress errors simply to achieve a passing build.
+23.2 WhatsApp Tests
+1. Valid webhook verification.
+2. Invalid webhook verification.
+3. Valid signature.
+4. Invalid signature.
+5. New inbound message.
+6. Duplicate webhook.
+7. Duplicate message ID.
+8. Text message.
+9. Image message.
+10. PDF message.
+11. Audio message.
+12. Failed outbound message.
+13. Successful outbound message.
+14. Delivery receipt.
+15. Read receipt.
+16. Template message.
+17. Outside-window rejection.
+18. Sender selection.
+19. Employee sender fallback.
+20. Disconnected number rejection.
+23.3 Social Tests
+1. Facebook authorization.
+2. Invalid OAuth state.
+3. Expired token.
+4. Facebook webhook.
+5. Incoming Messenger message.
+6. Outbound Messenger reply.
+7. Instagram authorization.
+8. Instagram Professional Account validation.
+9. Instagram incoming message.
+10. Instagram outbound reply.
+11. Missing permissions.
+12. App Review restriction.
+13. Messaging-window restriction.
+14. Provider disconnection.
+15. Token refresh.
+Use real Meta sandbox/test assets for genuine external integration testing.
+Do not simulate a successful external connection and call it live verification.
+23.4 Unified Inbox Tests
+1. Counselor login.
+2. Permission validation.
+3. Branch isolation.
+4. Assigned conversation.
+5. Unassigned queue.
+6. Student lookup.
+7. Lead creation.
+8. Student linking.
+9. Internal note.
+10. AI suggestion.
+11. AI approval.
+12. AI rejection.
+13. Human takeover.
+14. Message sending.
+15. Delivery status.
+16. Attachment upload.
+17. Search.
+18. Filter.
+19. Conversation transfer.
+20. Conversation closure.
+23.5 SLA Tests
+1. Initial 30-minute SLA.
+2. Branch Manager escalation.
+3. Additional 20-minute SLA.
+4. CEO escalation.
+5. Additional 10-minute SLA.
+6. Global alarm.
+7. Human resolution.
+8. AI acknowledgement does not incorrectly resolve human SLA.
+9. Friday closure.
+10. Office-hour boundary.
+11. Branch-specific office hours.
+12. Duplicate escalation prevention.
+Use a controllable test clock.
+Do not wait 60 minutes in every automated test.
+23.6 Document Tests
+1. PDF upload.
+2. Image upload.
+3. Invalid MIME.
+4. Oversized file.
+5. Unauthorized file access.
+6. Student ownership validation.
+7. AI extraction success.
+8. AI extraction failure.
+9. Human review.
+10. Profile update approval.
+11. Unauthorized document sharing.
+12. Security incident.
+13. Private download.
+14. Expired download authorization.
+23.7 Security Tests
+Test:
+* Cross-branch IDOR.
+* Cross-student IDOR.
+* Unauthorized API.
+* CSRF.
+* XSS.
+* SQL injection.
+* SSRF.
+* Webhook spoofing.
+* Webhook replay.
+* OAuth state bypass.
+* Token leakage.
+* File path traversal.
+* Unauthorized export.
+* Role escalation.
+* Unauthorized deletion.
+* Sensitive log exposure.
+23.8 Existing CRM Regression
+Verify:
+* Existing login.
+* Existing logout.
+* Existing student profile.
+* Existing Student ID.
+* Existing lead management.
+* Existing employee management.
+* Existing branch management.
+* Existing application management.
+* Existing documents.
+* Existing finance functions.
+* Existing dashboards.
+* Existing notifications.
+* Existing partner workflows.
+The communication module must not break existing functionality.
+
+PART 24 — REAL LIVE ACCEPTANCE TEST
+The implementation is not complete until this entire workflow works.
+Scenario A: New WhatsApp Lead
+A new person sends an inbound WhatsApp message.
+Expected:
+1. Webhook receives the message.
+2. Signature validates.
+3. Message persists.
+4. Duplicate processing is prevented.
+5. Contact resolves.
+6. New lead is created if appropriate.
+7. Student linking follows existing CRM rules.
+8. Counselor assignment occurs.
+9. AI detects Bangla or English.
+10. AI drafts a reply.
+11. Approval policy is enforced.
+12. Authorized message is sent.
+13. Provider status is recorded.
+14. Student/lead timeline updates.
+15. Follow-up sequence is scheduled.
+16. Audit log is written.
+Scenario B: Facebook Inquiry
+A student messages the official ALO Facebook Page.
+Expected:
+1. Meta authorization is valid.
+2. Webhook receives the message.
+3. Unified Inbox shows the message.
+4. Student/lead identity is resolved.
+5. Conversation is assigned.
+6. Counselor replies from CRM.
+7. Reply reaches Facebook.
+8. Provider response is saved.
+9. Timeline updates.
+Scenario C: Instagram Inquiry
+Repeat the workflow using a connected Instagram Professional account.
+Verify real API permissions and actual outbound delivery.
+Scenario D: Human Takeover
+AI is replying automatically.
+Counselor clicks Human Takeover.
+Expected:
+* AI stops auto-sending.
+* Counselor receives control.
+* Counselor sends a reply.
+* Message is delivered.
+* Conversation history is updated.
+* Audit event is recorded.
+Scenario E: SLA
+A student sends a message during working hours.
+No counselor replies.
+Expected:
+* 30-minute escalation.
+* Branch Manager task.
+* Additional 20-minute escalation.
+* CEO/Super Admin task.
+* Additional 10-minute global alarm.
+* Human response resolves the case.
+Scenario F: Urgent Support
+Student sends an urgent request after office hours.
+Expected:
+* AI detects urgency.
+* 01805020101 is shared.
+* COO is notified.
+* Urgent task is created.
+* Audit event is recorded.
+Scenario G: Document Protection
+Student sends passport PDF.
+Expected:
+* Private upload.
+* Message attachment linking.
+* Student document record.
+* AI extraction queue.
+* Human review.
+* Authorized document access.
+* Unauthorized sharing blocked.
+Scenario H: Follow-up
+New lead receives follow-ups on days 3, 7, 14, 21, 25 and 30, subject to consent, provider policies and application state.
+Expected:
+* No duplicates.
+* Correct sender.
+* Approved templates where required.
+* STOP handling.
+* Delivery history.
+* Audit log.
+
+PART 25 — REQUIRED IMPLEMENTATION DELIVERABLES
+Provide:
+1. Complete architecture report.
+2. Existing project compatibility report.
+3. Existing schema analysis.
+4. New and modified file list.
+5. Database migration files.
+6. Seed files.
+7. Service implementation.
+8. Controller implementation.
+9. API endpoints.
+10. Webhook handlers.
+11. Frontend pages.
+12. Responsive inbox.
+13. Counselor dashboard.
+14. Super Admin dashboard.
+15. Chairman/OWNER approval integration.
+16. RBAC configuration.
+17. Provider configuration screens.
+18. Number management.
+19. AI configuration.
+20. SLA engine.
+21. Follow-up engine.
+22. Document security.
+23. Automation rules.
+24. Analytics.
+25. Cron configuration.
+26. Environment example.
+27. Hostinger installation guide.
+28. Hostinger deployment guide.
+29. Rollback guide.
+30. Backup verification report.
+31. Test suite.
+32. Test results.
+33. Security report.
+34. External provider connection report.
+35. Real E2E report.
+36. Screenshots of actual working dashboards.
+37. Git branch and commit SHA.
+38. Deployment release identifier.
+39. Live production verification report, only after authorized deployment.
+
+PART 26 — FINAL COMPLETION RULE
+Use these statuses separately:
+* NOT STARTED.
+* IN PROGRESS.
+* BUILT.
+* UNIT TESTED.
+* INTEGRATION TESTED.
+* STAGING VERIFIED.
+* EXTERNAL CREDENTIAL BLOCKED.
+* PROVIDER AUTHORIZATION BLOCKED.
+* PRODUCTION APPROVAL PENDING.
+* LIVE VERIFIED.
+Never confuse these statuses.
+For example:
+A Facebook Connect button is not a Facebook integration.
+A successful OAuth redirect is not proof of webhook functionality.
+A saved message is not proof of external delivery.
+A database row is not proof of an operational feature.
+A passing build is not proof of a working dashboard.
+A mocked API is not a real external integration.
+A successful staging test is not a live production test.
+A missing provider credential must be reported precisely, not concealed.
+If the feature is fully implemented but a credential or Meta App Review is pending, report the feature as BUILT with the precise external dependency.
+If the feature itself is incomplete, do not blame missing credentials.
+FINAL EXECUTION ORDER
+PHASE 1 — Existing production audit.
+PHASE 2 — Architecture and compatibility.
+PHASE 3 — Database and migration design.
+PHASE 4 — Communication core.
+PHASE 5 — WhatsApp integration.
+PHASE 6 — Facebook and Instagram.
+PHASE 7 — SMS, Email, Website Chat and Portals.
+PHASE 8 — Unified Counselor Inbox.
+PHASE 9 — AI Counselor.
+PHASE 10 — RBAC and branch isolation.
+PHASE 11 — SLA and urgent support.
+PHASE 12 — Follow-up automation.
+PHASE 13 — Document management and security.
+PHASE 14 — Super Admin and Chairman governance.
+PHASE 15 — Analytics and automation.
+PHASE 16 — Security and regression tests.
+PHASE 17 — Hostinger compatibility and staging verification.
+PHASE 18 — OWNER/Chairman release approval.
+PHASE 19 — Authorized production deployment.
+PHASE 20 — Actual live end-to-end verification.
+FINAL INSTRUCTION:
+Build the complete ALO Education Unified Communication OS inside the existing project.
+Preserve every existing production feature and every requirement of the supplied FINAL WHATSAPP MASTER PROMPT.
+Do not replace existing infrastructure with a new application.
+Do not deliver a visual-only dashboard.
+Do not create non-functional buttons.
+Do not use fake provider connections.
+Do not omit any channel, SLA, number-pool, document-security, AI, follow-up, audit or governance requirements.
+Make every feature operational through its actual backend, database, permissions, provider APIs and user interface.
+Deliver evidence for every acceptance criterion.
+Do not declare 100% completion until all non-credential-dependent features pass their required tests and all externally dependent integrations are accurately reported.
+Preserve the production system and obtain the required OWNER/Chairman approval before any production release or sensitive external-service activation.
+START WITH A FULL READ-ONLY AUDIT OF THE EXISTING ALO EDUCATION PROJECT. THEN IMPLEMENT THE COMPLETE SYSTEM ADDITIVELY AND SAFELY.

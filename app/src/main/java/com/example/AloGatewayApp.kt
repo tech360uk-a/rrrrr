@@ -1,0 +1,105 @@
+package com.example
+
+import android.app.Application
+import android.content.Context
+import com.example.gateway.data.local.AloGatewayDatabase
+import com.example.gateway.data.remote.AloNetworkClient
+import com.example.gateway.data.repository.GatewayRepository
+import com.example.gateway.security.GatewayPreferencesStore
+import com.example.gateway.security.KeystoreCryptoManager
+import com.example.gateway.server.LocalHttpGatewayServer
+import com.example.gateway.sms.SmsDispatcher
+import com.example.gateway.sms.SmsPermissionsManager
+import com.example.gateway.telemetry.DeviceTelemetryCollector
+import com.example.gateway.webhook.WebhookDispatcher
+
+import com.example.gateway.alore.AloReEngine
+import com.example.gateway.alore.FreeAiGatewayClient
+import com.example.gateway.otp.ZeroCostOtpRouter
+import com.example.gateway.server.ControlCenterHttpHandler
+import com.example.gateway.calling.data.CallingRepository
+import com.example.gateway.calling.webrtc.AloAudioRouter
+import com.example.gateway.calling.webrtc.AloSignalingSocketClient
+import com.example.gateway.calling.webrtc.AloWebRtcClient
+
+class AppContainer(context: Context) {
+    val database: AloGatewayDatabase = AloGatewayDatabase.getInstance(context)
+    val crypto: KeystoreCryptoManager = KeystoreCryptoManager()
+    val prefsStore: GatewayPreferencesStore = GatewayPreferencesStore(context, crypto)
+    val networkClient: AloNetworkClient = AloNetworkClient()
+    val smsPermissionsManager: SmsPermissionsManager = SmsPermissionsManager(context)
+    val telemetryCollector: DeviceTelemetryCollector =
+        DeviceTelemetryCollector(context, database.simConfigDao(), smsPermissionsManager)
+    val smsDispatcher: SmsDispatcher = SmsDispatcher(
+        context = context,
+        smsJobDao = database.smsJobDao(),
+        simConfigDao = database.simConfigDao(),
+        auditLogDao = database.auditLogDao(),
+        prefsStore = prefsStore,
+        smsLogDao = database.smsLogDao(),
+        permissionsManager = smsPermissionsManager
+    )
+    val zeroCostOtpRouter: ZeroCostOtpRouter = ZeroCostOtpRouter(
+        database = database,
+        crypto = crypto,
+        smsDispatcher = smsDispatcher,
+        httpClient = networkClient.httpClient
+    )
+    val freeAiGatewayClient: FreeAiGatewayClient = FreeAiGatewayClient(networkClient.httpClient)
+    val aloReEngine: AloReEngine = AloReEngine(networkClient.httpClient)
+    val controlCenterHttpHandler: ControlCenterHttpHandler = ControlCenterHttpHandler(
+        database = database,
+        prefsStore = prefsStore,
+        crypto = crypto,
+        aloReEngine = aloReEngine,
+        freeAiClient = freeAiGatewayClient
+    )
+    val webhookDispatcher: WebhookDispatcher = WebhookDispatcher(
+        webhookDao = database.webhookDao(),
+        crypto = crypto
+    )
+    val localHttpServer: LocalHttpGatewayServer = LocalHttpGatewayServer(
+        database = database,
+        prefsStore = prefsStore,
+        crypto = crypto,
+        telemetryCollector = telemetryCollector,
+        smsDispatcher = smsDispatcher,
+        zeroCostOtpRouter = zeroCostOtpRouter,
+        controlCenterHandler = controlCenterHttpHandler
+    )
+    val repository: GatewayRepository = GatewayRepository(
+        database = database,
+        networkClient = networkClient,
+        prefsStore = prefsStore,
+        crypto = crypto,
+        telemetryCollector = telemetryCollector,
+        smsDispatcher = smsDispatcher,
+        webhookDispatcher = webhookDispatcher,
+        localHttpServer = localHttpServer,
+        zeroCostOtpRouter = zeroCostOtpRouter,
+        aloReEngine = aloReEngine,
+        freeAiGatewayClient = freeAiGatewayClient
+    )
+    val webRtcClient: AloWebRtcClient = AloWebRtcClient(context)
+    val signalingClient: AloSignalingSocketClient = AloSignalingSocketClient(networkClient.httpClient)
+    val audioRouter: AloAudioRouter = AloAudioRouter(context)
+    val callingRepository: CallingRepository = CallingRepository(
+        database = database,
+        networkClient = networkClient,
+        prefsStore = prefsStore,
+        crypto = crypto,
+        webRtcClient = webRtcClient,
+        signalingClient = signalingClient,
+        audioRouter = audioRouter
+    )
+}
+
+class AloGatewayApp : Application() {
+    lateinit var container: AppContainer
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        container = AppContainer(this)
+    }
+}
