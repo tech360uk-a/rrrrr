@@ -23,9 +23,11 @@ import com.example.gateway.security.E2eeCipher
 import com.example.gateway.security.KeystoreCryptoManager
 import com.example.gateway.server.ControlCenterWebHtml
 import com.example.gateway.sms.InboundSmsClassification
+import com.example.gateway.sms.PermissionManager
 import com.example.gateway.sms.SMSBroadcastReceiver
-import com.example.gateway.sms.SmsPermissionsManager
+import com.example.gateway.sms.SmsAccessCheckResult
 import com.example.gateway.sms.SmsSegmentCalculator
+import com.example.gateway.telemetry.SimInfoManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -406,15 +408,20 @@ class GatewayCoreUnitTest {
         assertEquals(1765123456000L, log.timestamp)
         assertTrue(log.messageBody.contains("918273"))
 
-        val preTiramisuPerms = SmsPermissionsManager.requiredGatewayPermissions(sdkInt = 31)
+        val corePerms = PermissionManager.requiredSmsSendReceivePermissions()
+        assertEquals(2, corePerms.size)
+        assertTrue(corePerms.contains("android.permission.SEND_SMS"))
+        assertTrue(corePerms.contains("android.permission.RECEIVE_SMS"))
+
+        val preTiramisuPerms = PermissionManager.requiredGatewayPermissions(sdkInt = 31)
         assertEquals(3, preTiramisuPerms.size)
         assertFalse(preTiramisuPerms.contains("android.permission.POST_NOTIFICATIONS"))
 
-        val tiramisuPerms = SmsPermissionsManager.requiredGatewayPermissions(sdkInt = 33)
+        val tiramisuPerms = PermissionManager.requiredGatewayPermissions(sdkInt = 33)
         assertEquals(4, tiramisuPerms.size)
         assertTrue(tiramisuPerms.contains("android.permission.POST_NOTIFICATIONS"))
 
-        val partial = SmsPermissionsManager.evaluatePermissionState(
+        val partial = PermissionManager.evaluatePermissionState(
             sendSmsGranted = true,
             receiveSmsGranted = false,
             readPhoneStateGranted = true,
@@ -423,18 +430,56 @@ class GatewayCoreUnitTest {
         )
         assertTrue(partial.canSendSms)
         assertFalse(partial.canReceiveSms)
+        assertFalse(partial.canSendAndReceiveSms)
         assertFalse(partial.canAccessCellularMessagingStack)
-        assertTrue(SmsPermissionsManager.formatMissingSummary(partial).contains("RECEIVE_SMS"))
+        assertTrue(PermissionManager.formatMissingSummary(partial).contains("RECEIVE_SMS"))
+        assertTrue(PermissionManager.verifyBeforeSendFromState(partial) is SmsAccessCheckResult.Granted)
+        val fullCheckDenied = PermissionManager.verifyFullSmsFromState(partial)
+        assertTrue(fullCheckDenied is SmsAccessCheckResult.Denied)
 
-        val full = SmsPermissionsManager.evaluatePermissionState(
+        val blockedSend = PermissionManager.evaluatePermissionState(
+            sendSmsGranted = false,
+            receiveSmsGranted = true,
+            readPhoneStateGranted = true,
+            notificationsGranted = true,
+            sdkInt = 33
+        )
+        val sendCheck = PermissionManager.verifyBeforeSendFromState(blockedSend)
+        assertTrue(sendCheck is SmsAccessCheckResult.Denied)
+        assertTrue((sendCheck as SmsAccessCheckResult.Denied).missingPermissions.contains("android.permission.SEND_SMS"))
+
+        val full = PermissionManager.evaluatePermissionState(
             sendSmsGranted = true,
             receiveSmsGranted = true,
             readPhoneStateGranted = true,
             notificationsGranted = true,
             sdkInt = 33
         )
+        assertTrue(full.canSendAndReceiveSms)
         assertTrue(full.canAccessCellularMessagingStack)
         assertTrue(full.allGatewayPermissionsGranted)
         assertTrue(full.missingPermissions.isEmpty())
+        assertTrue(PermissionManager.verifyFullSmsFromState(full) is SmsAccessCheckResult.Granted)
+    }
+
+    @Test
+    fun `sim info manager classifies signal quality, operator fallback, mcc mnc, and network types`() {
+        assertEquals("EXCELLENT", SimInfoManager.classifySignalQuality(4, -75))
+        assertEquals("GOOD", SimInfoManager.classifySignalQuality(3, -95))
+        assertEquals("FAIR", SimInfoManager.classifySignalQuality(2, -108))
+        assertEquals("POOR", SimInfoManager.classifySignalQuality(1, -118))
+        assertEquals("NO_SIGNAL", SimInfoManager.classifySignalQuality(0, null))
+        assertEquals("WEAK", SimInfoManager.classifySignalQuality(1, null))
+
+        assertEquals("Grameenphone", SimInfoManager.resolveOperatorName(" Grameenphone ", "GP", "GP SIM"))
+        assertEquals("Robi", SimInfoManager.resolveOperatorName(" ", "Robi", "Axiata"))
+        assertEquals("Banglalink", SimInfoManager.resolveOperatorName(null, "", "Banglalink"))
+        assertEquals("Unknown Operator", SimInfoManager.resolveOperatorName(null, null, " "))
+
+        assertEquals("47001", SimInfoManager.formatMccMnc("470", "01"))
+        assertEquals("5G NR", SimInfoManager.mapDataNetworkType(android.telephony.TelephonyManager.NETWORK_TYPE_NR))
+        assertEquals("4G LTE", SimInfoManager.mapDataNetworkType(android.telephony.TelephonyManager.NETWORK_TYPE_LTE))
+        assertEquals("READY", SimInfoManager.mapSimStateLabel(android.telephony.TelephonyManager.SIM_STATE_READY))
+        assertEquals("ABSENT", SimInfoManager.mapSimStateLabel(android.telephony.TelephonyManager.SIM_STATE_ABSENT))
     }
 }

@@ -57,7 +57,7 @@ import com.example.R
 import com.example.gateway.calling.ui.CallingScreen
 import com.example.gateway.calling.ui.CallingViewModel
 import com.example.gateway.service.SmsGatewayService
-import com.example.gateway.sms.SmsPermissionsManager
+import com.example.gateway.sms.PermissionManager
 import com.example.gateway.ui.components.StatusPill
 import com.example.gateway.ui.screens.ApiHubScreen
 import com.example.gateway.ui.screens.OverviewScreen
@@ -106,13 +106,15 @@ fun AloGatewayRoot(
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
 
+    val permissionManager = remember(context) { PermissionManager(context) }
     val requiredPermissions = remember {
-        SmsPermissionsManager.requiredGatewayPermissions()
+        PermissionManager.requiredGatewayPermissions()
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) {
+    ) { results ->
+        permissionManager.handlePermissionResult(results)
         viewModel.refreshTelemetry()
     }
 

@@ -8,9 +8,11 @@ import com.example.gateway.data.repository.GatewayRepository
 import com.example.gateway.security.GatewayPreferencesStore
 import com.example.gateway.security.KeystoreCryptoManager
 import com.example.gateway.server.LocalHttpGatewayServer
+import com.example.gateway.sms.PermissionManager
 import com.example.gateway.sms.SmsDispatcher
-import com.example.gateway.sms.SmsPermissionsManager
+import com.example.gateway.sms.SmsPermissionChecker
 import com.example.gateway.telemetry.DeviceTelemetryCollector
+import com.example.gateway.telemetry.SimInfoManager
 import com.example.gateway.webhook.WebhookDispatcher
 
 import com.example.gateway.alore.AloReEngine
@@ -27,9 +29,11 @@ class AppContainer(context: Context) {
     val crypto: KeystoreCryptoManager = KeystoreCryptoManager()
     val prefsStore: GatewayPreferencesStore = GatewayPreferencesStore(context, crypto)
     val networkClient: AloNetworkClient = AloNetworkClient()
-    val smsPermissionsManager: SmsPermissionsManager = SmsPermissionsManager(context)
+    val permissionManager: PermissionManager = PermissionManager(context)
+    val smsPermissionChecker: SmsPermissionChecker = permissionManager
+    val simInfoManager: SimInfoManager = SimInfoManager(context, permissionManager)
     val telemetryCollector: DeviceTelemetryCollector =
-        DeviceTelemetryCollector(context, database.simConfigDao(), smsPermissionsManager)
+        DeviceTelemetryCollector(context, database.simConfigDao(), permissionManager, simInfoManager)
     val smsDispatcher: SmsDispatcher = SmsDispatcher(
         context = context,
         smsJobDao = database.smsJobDao(),
@@ -37,7 +41,7 @@ class AppContainer(context: Context) {
         auditLogDao = database.auditLogDao(),
         prefsStore = prefsStore,
         smsLogDao = database.smsLogDao(),
-        permissionsManager = smsPermissionsManager
+        permissionChecker = smsPermissionChecker
     )
     val zeroCostOtpRouter: ZeroCostOtpRouter = ZeroCostOtpRouter(
         database = database,

@@ -1,23 +1,15 @@
 package com.example.gateway.telemetry
 
-import android.Manifest
-import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.BatteryManager
-import android.os.Build
-import android.telephony.SubscriptionInfo
-import android.telephony.SubscriptionManager
-import android.telephony.TelephonyManager
-import androidx.core.content.ContextCompat
 import com.example.gateway.data.local.SimConfigDao
 import com.example.gateway.data.local.SimConfigEntity
 import com.example.gateway.data.remote.SimTelemetryDto
-import com.example.gateway.sms.SmsPermissionsManager
+import com.example.gateway.sms.PermissionManager
 
 data class LiveSimInfo(
     val subscriptionId: Int,
@@ -28,7 +20,12 @@ data class LiveSimInfo(
     val mccMnc: String,
     val isRoaming: Boolean,
     val signalLevel: Int,
-    val signalDbm: Int?
+    val signalDbm: Int?,
+    val operatorName: String = carrierName,
+    val isEmbedded: Boolean = false,
+    val networkType: String = "CELLULAR",
+    val simStateLabel: String = "READY",
+    val signalQualityLabel: String = SimInfoManager.classifySignalQuality(signalLevel, signalDbm)
 )
 
 data class DeviceTelemetrySnapshot(
@@ -48,22 +45,44 @@ data class DeviceTelemetrySnapshot(
 class DeviceTelemetryCollector(
     private val context: Context,
     private val simConfigDao: SimConfigDao,
-    private val permissionsManager: SmsPermissionsManager = SmsPermissionsManager(context)
+    private val permissionManager: PermissionManager = PermissionManager(context),
+    private val simInfoManager: SimInfoManager = SimInfoManager(context, permissionManager)
 ) {
-    fun hasPermission(permission: String): Boolean = permissionsManager.hasPermission(permission)
+    fun hasPermission(permission: String): Boolean = permissionManager.hasPermission(permission)
 
-    fun hasRequiredGatewayPermissions(): Boolean = permissionsManager.canAccessCellularMessagingStack()
+    fun hasRequiredGatewayPermissions(): Boolean = permissionManager.canAccessCellularMessagingStack()
 
     suspend fun captureAndSyncSimConfigs(): DeviceTelemetrySnapshot {
         val battery = readBatteryState()
         val (networkType, isOnline) = readNetworkState()
-        val permState = permissionsManager.getPermissionState()
+        val permState = permissionManager.getPermissionState()
         val hasSendSms = permState.hasSendSms
         val hasReceiveSms = permState.hasReceiveSms
         val hasPhoneState = permState.hasReadPhoneState
         val hasNotif = permState.hasPostNotifications
 
-        val sims = if (hasPhoneState) readActiveSims() else emptyList()
+        val sims = if (hasPhoneState) {
+            simInfoManager.readActiveSims().map { sim ->
+                LiveSimInfo(
+                    subscriptionId = sim.subscriptionId,
+                    slotIndex = sim.slotIndex,
+                    displayName = sim.displayName,
+                    carrierName = sim.carrierName,
+                    countryIso = sim.countryIso,
+                    mccMnc = sim.mccMnc,
+                    isRoaming = sim.isRoaming,
+                    signalLevel = sim.signalLevel,
+                    signalDbm = sim.signalDbm,
+                    operatorName = sim.operatorName,
+                    isEmbedded = sim.isEmbedded,
+                    networkType = sim.networkType,
+                    simStateLabel = sim.simStateLabel,
+                    signalQualityLabel = sim.signalQualityLabel
+                )
+            }
+        } else {
+            emptyList()
+        }
         if (sims.isNotEmpty()) {
             val existing = simConfigDao.getAllSync().associateBy { it.subscriptionId }
             val merged = sims.map { sim ->
@@ -72,7 +91,7 @@ class DeviceTelemetryCollector(
                     subscriptionId = sim.subscriptionId,
                     slotIndex = sim.slotIndex,
                     displayName = sim.displayName,
-                    carrierName = sim.carrierName,
+                    carrierName = sim.operatorName,
                     countryIso = sim.countryIso,
                     mccMnc = sim.mccMnc,
                     isEnabled = prev?.isEnabled ?: true,
@@ -105,7 +124,7 @@ class DeviceTelemetryCollector(
             SimTelemetryDto(
                 subscriptionId = sim.subscriptionId,
                 slotIndex = sim.slotIndex,
-                carrierName = sim.carrierName,
+                carrierName = sim.operatorName,
                 countryIso = sim.countryIso,
                 mccMnc = sim.mccMnc,
                 isRoaming = sim.isRoaming,
@@ -142,60 +161,5 @@ class DeviceTelemetryCollector(
             else -> "OTHER"
         }
         return type to isValidated
-    }
-
-    @SuppressLint("MissingPermission")
-    private fun readActiveSims(): List<LiveSimInfo> {
-        val subManager = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
-            ?: return emptyList()
-        val baseTelephony = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
-        val list: List<SubscriptionInfo> = runCatching {
-            subManager.activeSubscriptionInfoList.orEmpty()
-        }.getOrDefault(emptyList())
-
-        return list.map { info ->
-            val tm = runCatching {
-                baseTelephony?.createForSubscriptionId(info.subscriptionId)
-            }.getOrNull() ?: baseTelephony
-
-            val (level, dbm) = readSignalInfo(tm)
-            val mccMnc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                "${info.mccString.orEmpty()}${info.mncString.orEmpty()}"
-            } else {
-                @Suppress("DEPRECATION")
-                "${info.mcc}${info.mnc}"
-            }
-            LiveSimInfo(
-                subscriptionId = info.subscriptionId,
-                slotIndex = info.simSlotIndex,
-                displayName = info.displayName?.toString()?.takeIf { it.isNotBlank() }
-                    ?: "SIM ${info.simSlotIndex + 1}",
-                carrierName = info.carrierName?.toString()?.takeIf { it.isNotBlank() }
-                    ?: tm?.networkOperatorName?.takeIf { it.isNotBlank() }
-                    ?: "Unknown Carrier",
-                countryIso = info.countryIso?.uppercase().orEmpty(),
-                mccMnc = mccMnc,
-                isRoaming = subManager.isNetworkRoaming(info.subscriptionId),
-                signalLevel = level,
-                signalDbm = dbm
-            )
-        }
-    }
-
-    private fun readSignalInfo(tm: TelephonyManager?): Pair<Int, Int?> {
-        if (tm == null) return 0 to null
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val strength = runCatching { tm.signalStrength }.getOrNull()
-            if (strength != null) {
-                val level = strength.level.coerceIn(0, 4)
-                val dbm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    strength.cellSignalStrengths.firstOrNull()?.dbm
-                } else {
-                    null
-                }
-                return level to dbm
-            }
-        }
-        return 0 to null
     }
 }

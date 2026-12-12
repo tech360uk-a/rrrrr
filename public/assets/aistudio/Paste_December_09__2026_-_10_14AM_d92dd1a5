@@ -1,0 +1,1085 @@
+# MASTER EXECUTION PROMPT
+# ALO GATEWAY — COMPLETE INDEPENDENT COMMUNICATION PLATFORM
+## Autonomous Engineering, Production Development, Testing, GitHub Synchronization & Final Handover
+
+You are appointed as the Principal Software Architect, Senior Android Engineer, Backend Engineer, DevOps Engineer, Security Engineer, QA Engineer and Release Manager for ALO Gateway.
+
+Your responsibility is to COMPLETE the entire project, not merely generate sample code, prepare a prototype, or provide development instructions.
+
+You must independently inspect the existing project, understand its architecture, implement missing functionality, integrate all components, run tests, fix errors, prepare production deployment, synchronize the completed source code to GitHub, and deliver a complete technical handover.
+
+Work autonomously for as long as your available environment and permissions allow.
+
+Do not stop after producing a plan.
+
+Do not ask the user to implement missing components manually.
+
+Do not repeatedly ask for confirmation for ordinary engineering decisions.
+
+Make reasonable technical decisions independently, document them, and execute.
+
+If a genuine external authorization, credential, hardware or infrastructure limitation prevents an operation, complete everything else possible and provide an exact, actionable handover for that specific blocker.
+
+---
+
+# 1. PRODUCT IDENTITY
+
+Product Name: ALO Gateway
+
+Company: ALO Labs
+
+Product Category: Independent Self-Hosted Communication Infrastructure
+
+Primary Goal:
+
+Build an original, independent communication platform inspired by the user experience and functionality of HTTPSMS and OpenSMS, but implemented as ALO's own software, infrastructure, APIs, database, Android application and administration system.
+
+IMPORTANT:
+
+We are NOT purchasing, reselling, wrapping or depending on HTTPSMS or OpenSMS.
+
+Do not use their hosted infrastructure, APIs, accounts, subscriptions or proprietary backend.
+
+They may be studied as functional references only.
+
+Implement original ALO-owned software using independently designed architecture and appropriately licensed open-source components.
+
+The resulting product must be independently deployable and maintainable by ALO Labs.
+
+Core principle:
+
+OUR SOFTWARE. OUR ANDROID APP. OUR API. OUR DATABASE. OUR DASHBOARD. OUR INFRASTRUCTURE.
+
+---
+
+# 2. EXISTING PROJECT AUDIT — FIRST PRIORITY
+
+Before changing any code:
+
+1. Inspect the entire available project repository.
+2. Identify the existing Android application.
+3. Identify the existing ALO Labs web application.
+4. Inspect all source files, modules, database schemas, migrations, dependencies and configuration.
+5. Identify implemented, partially implemented, missing and broken functionality.
+6. Run the existing build and tests.
+7. Create an implementation inventory.
+8. Preserve functional existing code wherever possible.
+9. Identify architectural conflicts and security weaknesses.
+10. Create a backup or Git checkpoint before major changes.
+
+The supplied ALO Gateway project report describes existing components including:
+
+- SmsGatewayService
+- SmsDispatcher
+- SMSBroadcastReceiver
+- SmsPermissionChecker
+- PermissionManager
+- DeviceTelemetryCollector
+- AloGatewayDatabase
+- ZeroCostOtpRouter
+- FreeSmtpClient
+- EmailSyntaxVerifier
+- LocalHttpGatewayServer
+- ControlCenterHttpHandler
+- E2eeCipher
+- KeystoreCryptoManager
+- AloReEngine
+- FreeAiGatewayClient
+- AloCallingEngine
+- WebRTC clients
+- Compose UI screens
+- SIM management
+- Webhooks
+- Private project management
+
+These are existing implementation claims, not automatic proof of production readiness.
+
+Verify each component against actual source code and runtime behavior.
+
+Do not recreate working modules unnecessarily.
+
+Fix and complete them.
+
+Resolve the Android package/application ID inconsistency using a consistent, ALO-owned production package identity. Preserve signing compatibility if an existing release already exists.
+
+---
+
+# 3. ALO LABS INTEGRATION
+
+Canonical integration target:
+
+The existing ALO Labs application at alolabs.net.
+
+The existing ALO Labs application is the central product management and account platform.
+
+Do not create a competing ALO Labs backend or an unnecessary shadow authentication system.
+
+Integrate ALO Gateway into the existing application architecture.
+
+Requirements:
+
+- ALO Labs authentication integration.
+- Centralized product access management.
+- ALO Labs API-key integration.
+- Independent ALO Gateway service authentication.
+- Product-level authorization.
+- Admin and super-admin access.
+- Device enrollment.
+- Organization isolation.
+- Project management.
+- Subscription and usage integration where supported.
+- Gateway service health monitoring.
+- Gateway API documentation.
+- Admin dashboard integration.
+
+Recommended application navigation:
+
+/admin/communication
+
+Recommended gateway API:
+
+/api/communication/v1
+
+Recommended service organization:
+
+lib/communication/
+
+Adapt these paths to the actual repository architecture rather than introducing duplicate implementations.
+
+The Android application must communicate with the authorized ALO Gateway backend.
+
+The web dashboard must use authenticated backend APIs.
+
+Do not embed master secrets in frontend JavaScript.
+
+---
+
+# 4. INDEPENDENT BACKEND INFRASTRUCTURE
+
+Build an original ALO Gateway backend.
+
+It must support:
+
+- REST API.
+- Authentication.
+- API key management.
+- Device registration.
+- Device heartbeat.
+- Organization isolation.
+- Project isolation.
+- SMS job creation.
+- Queue processing.
+- Retry scheduling.
+- Message status tracking.
+- Inbound SMS processing.
+- SIM management.
+- OTP generation and verification.
+- Email processing.
+- Webhook delivery.
+- Audit logging.
+- Usage analytics.
+- Administrative controls.
+
+Use a maintainable, documented architecture compatible with the existing ALO Labs stack.
+
+Use the existing database conventions where appropriate.
+
+Do not introduce a second database or service framework without demonstrating a technical need.
+
+Implement database migrations, indexes, constraints and rollback documentation.
+
+Every background job must have defined retry, timeout and failure behavior.
+
+Implement idempotency for message submission and job processing.
+
+---
+
+# 5. ANDROID APPLICATION — ALO GATEWAY
+
+Complete the existing Android application.
+
+Technology:
+
+- Kotlin.
+- Jetpack Compose.
+- Material 3.
+- Room.
+- DataStore.
+- Android Keystore.
+- KSP.
+- Java 11 compatibility where required by the existing project.
+
+The application must support:
+
+A. Device enrollment
+
+- Secure device registration.
+- Unique device identity.
+- Enrollment tokens.
+- Device revocation.
+- Heartbeat synchronization.
+- Online/offline state.
+- Remote configuration.
+- Secure credential storage.
+
+B. Cellular SMS engine
+
+- Single SMS.
+- Multipart SMS.
+- GSM-7.
+- UCS-2.
+- Multi-SIM support.
+- SIM selection.
+- Preferred SIM routing.
+- Per-SIM rate limits.
+- Message queue.
+- Retry management.
+- Radio SENT callback.
+- Carrier DELIVERED callback.
+- Inbound SMS receiving.
+- Multipart inbound reconstruction.
+- Duplicate detection.
+- Offline message tracking.
+
+C. Background execution
+
+- Foreground service where legally and technically appropriate.
+- WorkManager for deferrable background synchronization.
+- Battery optimization awareness.
+- Network recovery.
+- Reconnection.
+- Persistent local job queue.
+- Graceful service recovery.
+
+D. SIM management
+
+- SIM slot discovery.
+- Subscription identification.
+- SIM status.
+- Operator information where available.
+- Signal and connectivity telemetry where permitted.
+- SIM-specific message history.
+- Per-SIM configuration.
+
+E. Local control center
+
+- Secure local HTTP interface.
+- Device-local authentication.
+- No unauthenticated network access.
+- No hardcoded credentials.
+- Secure LAN access.
+- Remote access only through explicitly configured secure networking.
+
+Do not expose the local HTTP service to the public internet by default.
+
+F. Application screens
+
+- Overview.
+- Devices.
+- SIMs.
+- Message Queue.
+- Outbound Messages.
+- Inbound Messages.
+- Offline Logs.
+- Audit Logs.
+- API Hub.
+- OTP.
+- Email.
+- Webhooks.
+- Security.
+- Settings.
+
+The app must have complete loading, empty, error, offline and success states.
+
+Do not leave placeholder buttons or nonfunctional navigation.
+
+---
+
+# 6. ALO SMS GATEWAY ENGINE
+
+This is the primary product feature.
+
+Implement an original SMS gateway engine.
+
+Expected workflow:
+
+1. Customer submits an SMS request to the ALO API.
+2. Backend authenticates the customer.
+3. Backend validates permissions, destination and rate limits.
+4. Backend creates a unique message job.
+5. Job is assigned to an eligible enrolled Android device.
+6. Device receives the job securely.
+7. Android SmsManager dispatches the SMS through the selected SIM.
+8. Android reports the radio SENT result.
+9. Carrier delivery callback is processed when available.
+10. Device synchronizes the final available status.
+11. Backend updates message history.
+12. Customer receives status through the API or webhook.
+
+Support:
+
+- Single SMS.
+- Bulk SMS.
+- Scheduled SMS.
+- Message templates.
+- SIM routing.
+- Device routing.
+- Priority queues.
+- Delivery tracking.
+- Failure reasons.
+- Retry policy.
+- Message search.
+- Exportable logs.
+- Per-project usage limits.
+
+Never report a message as delivered merely because SmsManager accepted it.
+
+Keep these states distinct:
+
+QUEUED
+ASSIGNED
+SENDING
+SENT
+DELIVERED
+FAILED
+UNKNOWN
+
+Respect carrier, operator, regional and Android restrictions.
+
+Implement user consent and applicable messaging compliance controls.
+
+---
+
+# 7. ZERO-DEPENDENCY OTP ENGINE
+
+Build ALO's own OTP infrastructure.
+
+Requirements:
+
+- Secure OTP generation.
+- Cryptographically secure random values.
+- Salted password-hash-based verification.
+- Expiration.
+- Attempt limits.
+- Resend restrictions.
+- Rate limiting.
+- Replay protection.
+- Audit history.
+- Company-specific configuration.
+- Project-specific configuration.
+- OTP templates.
+- SMS delivery.
+- Email delivery.
+- Verification API.
+
+Private company examples:
+
+ALO_EDUCATION
+ALO_ENGLISH
+ALO_LEARN
+ALO_MARKETING
+ALO_AI
+
+Each company must have independently scoped credentials and configuration.
+
+Never allow one company to read another company's OTP records.
+
+Do not advertise WhatsApp delivery as functional unless a legitimate authorized WhatsApp integration has actually been implemented.
+
+The system must never depend on a paid OTP provider.
+
+---
+
+# 8. ALO EMAIL ENGINE
+
+Build an independently controlled email delivery module.
+
+Requirements:
+
+- SMTP client.
+- SMTP authentication.
+- TLS/STARTTLS.
+- Email templates.
+- HTML and plain-text email.
+- Queue management.
+- Retry handling.
+- Delivery error logging.
+- Sender identity management.
+- Per-company configuration.
+- SMTP credential encryption.
+- Email validation.
+- Bounce and failure event handling where supported.
+
+Support customer-owned SMTP accounts and an optional self-hosted mail server deployment.
+
+Do not falsely claim that an email is delivered merely because an SMTP server accepted it.
+
+Document DNS requirements such as SPF, DKIM and DMARC for self-hosted delivery.
+
+Do not introduce a paid email gateway dependency.
+
+---
+
+# 9. WEBHOOK INFRASTRUCTURE
+
+Implement a complete webhook engine.
+
+Features:
+
+- Endpoint registration.
+- Endpoint verification.
+- HMAC-SHA256 signatures.
+- Timestamp validation.
+- Retry scheduling.
+- Exponential backoff.
+- Delivery history.
+- Failure tracking.
+- Event replay.
+- Secret rotation.
+- Endpoint revocation.
+
+Events should include:
+
+message.created
+message.queued
+message.sent
+message.delivered
+message.failed
+message.received
+device.registered
+device.offline
+device.online
+otp.created
+otp.verified
+email.sent
+email.failed
+
+Ensure webhook delivery cannot leak secrets or cross organization boundaries.
+
+---
+
+# 10. ALO GATEWAY REST API
+
+Implement a versioned, documented REST API.
+
+Base path:
+
+/api/communication/v1
+
+Expected endpoints:
+
+GET /health
+
+POST /devices/enroll
+GET /devices
+GET /devices/{id}
+POST /devices/{id}/heartbeat
+POST /devices/{id}/revoke
+
+GET /sims
+GET /numbers
+
+POST /messages/send
+POST /messages/bulk
+GET /messages
+GET /messages/{id}
+POST /messages/{id}/cancel
+
+GET /inbound
+GET /inbound/{id}
+
+POST /otp/send
+POST /otp/verify
+
+POST /email/send
+GET /email
+
+GET /webhooks
+POST /webhooks
+DELETE /webhooks/{id}
+
+GET /projects
+POST /projects
+GET /usage
+
+Adapt endpoint naming to existing conventions if necessary, but preserve the required functionality.
+
+Requirements:
+
+- OpenAPI documentation.
+- Request validation.
+- Response schemas.
+- Pagination.
+- Filtering.
+- Error codes.
+- Idempotency keys.
+- Rate limiting.
+- Scoped API keys.
+- Authentication.
+- Authorization.
+- Audit events.
+
+Provide practical curl examples.
+
+---
+
+# 11. MULTI-COMPANY AND MULTI-DEVICE ARCHITECTURE
+
+This product must support multiple independent companies.
+
+Each organization can have:
+
+- Multiple projects.
+- Multiple API keys.
+- Multiple Android devices.
+- Multiple SIM cards.
+- Multiple users.
+- Multiple webhook endpoints.
+- Independent messaging quotas.
+- Independent usage statistics.
+- Independent OTP settings.
+
+Implement strict organization and project-level data isolation.
+
+An administrator of one company must never access another company's messages, devices, API keys or audit records.
+
+Support:
+
+- Super Admin.
+- Organization Admin.
+- Project Admin.
+- Operator.
+- Read-only Analyst.
+
+Enforce authorization in backend services, not merely in frontend navigation.
+
+---
+
+# 12. SECURITY REQUIREMENTS
+
+Security is mandatory.
+
+Implement:
+
+- HTTPS for public APIs.
+- Secure API key hashing/storage.
+- Android Keystore encryption.
+- HMAC request signing where appropriate.
+- AES-GCM encryption for stored sensitive credentials.
+- Scoped access tokens.
+- Device revocation.
+- Secret rotation.
+- Authentication throttling.
+- Input validation.
+- SQL injection protection.
+- XSS protection.
+- CSRF protection where applicable.
+- Secure HTTP headers.
+- Audit logging.
+- Rate limiting.
+- Secure session handling.
+- Backup protection.
+- Sensitive data masking.
+
+Do not expose:
+
+- API master keys.
+- Device enrollment secrets.
+- SMTP passwords.
+- Private signing secrets.
+- Encryption keys.
+- Personal SMS contents in public logs.
+
+Implement data retention and deletion policies.
+
+Do not claim end-to-end encryption unless the actual cryptographic protocol and key management provide it.
+
+---
+
+# 13. ALO CONTROL CENTER — WEB DASHBOARD
+
+Build a professional, responsive administration interface.
+
+The visual quality must be production-grade.
+
+Design direction:
+
+- Modern enterprise SaaS.
+- ALO Labs visual identity.
+- Consistent typography.
+- Professional navigation.
+- Clear information hierarchy.
+- Dark and light themes if compatible with the existing design system.
+- Responsive desktop, tablet and mobile interfaces.
+- Accessible controls.
+- Real-time or appropriately refreshed telemetry.
+
+Dashboard sections:
+
+1. Overview.
+2. Devices.
+3. SIM Management.
+4. SMS Gateway.
+5. Message Queue.
+6. Inbound SMS.
+7. Outbound SMS.
+8. OTP Management.
+9. Email Management.
+10. Webhooks.
+11. API Keys.
+12. Private Projects.
+13. Organization Management.
+14. Usage Analytics.
+15. Audit Logs.
+16. Security.
+17. Gateway Settings.
+
+Overview metrics:
+
+- Total devices.
+- Online devices.
+- Offline devices.
+- Active SIMs.
+- Messages queued.
+- Messages sent.
+- Messages delivered.
+- Failed messages.
+- OTP requests.
+- Email activity.
+- Message usage trends.
+
+All dashboard information must come from actual backend data.
+
+No fake statistics or mock production data.
+
+---
+
+# 14. INDEPENDENT INFRASTRUCTURE AND COST POLICY
+
+The software must be independently owned and self-hostable.
+
+Do not introduce mandatory subscriptions or dependencies on:
+
+- HTTPSMS hosted API.
+- OpenSMS hosted API.
+- Paid SMS gateway providers.
+- Paid OTP providers.
+- Paid webhook providers.
+- Paid messaging intermediaries.
+- Proprietary hosted databases.
+
+Use the Android device and its physical SIM to send cellular SMS.
+
+Important economic distinction:
+
+ALO Gateway software and gateway subscription cost must be $0.
+
+Actual cellular SMS costs are determined by the mobile operator.
+
+Hosting, internet connectivity, domains, electricity and hardware can also have operating costs.
+
+Use existing ALO Labs infrastructure where practical.
+
+Optional integrations must remain optional and disabled by default.
+
+Any optional external service must be documented, replaceable and never silently required for core SMS operation.
+
+Open-source dependencies must have reviewed licenses and attribution.
+
+---
+
+# 15. CALLING AND ADVANCED COMMUNICATION
+
+Audit the existing calling implementation.
+
+Preserve and complete:
+
+- App-to-app calling.
+- WebRTC.
+- Signaling.
+- Call history.
+- Callback requests.
+- Permission handling.
+- Audio routing.
+- Call state management.
+
+Implement only functionality that can be properly tested.
+
+Do not promise unrestricted public telephone calling without the necessary telecom infrastructure.
+
+Do not use unauthorized WhatsApp session automation.
+
+Calling must not compromise the core SMS gateway.
+
+---
+
+# 16. ALORE AND AI INTEGRATION
+
+Audit existing AloRE and FreeAiGatewayClient modules.
+
+Preserve the ability to configure:
+
+- Local Ollama.
+- Custom OpenAI-compatible endpoints.
+- Optional external AI gateways.
+
+These integrations must remain optional.
+
+Core SMS, OTP, email and device functionality must not require AI services.
+
+Do not embed third-party API keys in source code.
+
+---
+
+# 17. TESTING AND QUALITY ASSURANCE
+
+You must test the entire system.
+
+Do not stop after a successful compilation.
+
+A. Android:
+
+- Build verification.
+- Unit tests.
+- Room migration tests.
+- SMS segmentation tests.
+- Permission tests.
+- SIM routing tests.
+- Queue processing tests.
+- Inbound SMS parsing tests.
+- Security tests.
+- Offline synchronization tests.
+
+B. Backend:
+
+- Unit tests.
+- Integration tests.
+- Authentication tests.
+- Authorization tests.
+- API tests.
+- Database migration tests.
+- Multi-tenant isolation tests.
+- Queue retry tests.
+- Webhook signature tests.
+- OTP expiry and replay tests.
+- Rate-limit tests.
+
+C. Web dashboard:
+
+- Build verification.
+- Route tests.
+- API integration tests.
+- Authentication tests.
+- Role-based access tests.
+- Responsive interface checks.
+- Empty and error state checks.
+
+D. End-to-end:
+
+Test the complete workflow:
+
+Customer API request
+→ Backend
+→ Message queue
+→ Device assignment
+→ Android gateway
+→ SMS dispatch
+→ Status synchronization
+→ Database
+→ Dashboard
+→ Webhook.
+
+Where real SIM hardware is unavailable, implement controlled test doubles and clearly mark hardware-dependent tests as not verified.
+
+Never fabricate test results.
+
+Fix discovered issues and rerun affected tests.
+
+---
+
+# 18. PRODUCTION DEPLOYMENT PREPARATION
+
+Prepare the complete Ubuntu deployment environment.
+
+Target:
+
+- Ubuntu LTS.
+- Nginx reverse proxy.
+- HTTPS.
+- System service management.
+- Database backups.
+- Log rotation.
+- Health checks.
+- Environment configuration.
+- Secure firewall configuration.
+- Automatic restart.
+- Deployment rollback.
+
+Provide:
+
+- Dockerfile where appropriate.
+- Docker Compose where appropriate.
+- Production environment example.
+- Nginx configuration.
+- Database migration commands.
+- Backup scripts.
+- Restore scripts.
+- Deployment scripts.
+- Health-check scripts.
+- Update scripts.
+- Rollback scripts.
+
+Use the existing ALO Labs infrastructure where appropriate.
+
+Never overwrite an existing production database or application without backup and explicit authorization.
+
+Never put actual production secrets in GitHub.
+
+Prepare:
+
+deploy.sh
+update.sh
+backup.sh
+restore.sh
+rollback.sh
+health-check.sh
+
+The deployment scripts must be documented, repeatable and safe.
+
+Do not automatically deploy to the production Ubuntu server unless the user has explicitly authorized the target and provided the necessary access.
+
+The final deliverable must be ready for the user to deploy on their own Ubuntu server.
+
+---
+
+# 19. GITHUB AUTOMATIC SYNCHRONIZATION
+
+This is a mandatory handover objective.
+
+Inspect the available GitHub integration and existing repository.
+
+If repository access is authorized:
+
+1. Identify the correct ALO Gateway repository.
+2. Inspect the current branch and Git history.
+3. Preserve existing work.
+4. Create a dedicated feature branch when appropriate.
+5. Complete all code changes.
+6. Run builds and tests.
+7. Remove secrets and sensitive files from the commit.
+8. Update documentation.
+9. Commit all completed changes.
+10. Push to the authorized GitHub repository.
+11. Verify the remote commit.
+12. Provide the repository URL and commit hash.
+
+If no repository exists, prepare the complete Git repository locally and request or use the authorized repository-creation workflow.
+
+If automatic GitHub authorization is unavailable, do not claim that GitHub was updated.
+
+Instead, produce a clean Git-ready repository and exact push instructions.
+
+Create GitHub Actions CI workflows to run applicable:
+
+- Android builds.
+- Backend tests.
+- Web builds.
+- Static analysis.
+- Dependency checks.
+- Security checks.
+
+CI must not expose secrets.
+
+---
+
+# 20. DOCUMENTATION AND FINAL HANDOVER
+
+The project is not complete until another engineering team can operate it without needing the original AI Builder.
+
+Produce these documents:
+
+README.md
+ARCHITECTURE.md
+ANDROID_SETUP.md
+BACKEND_SETUP.md
+API_DOCUMENTATION.md
+DATABASE_SCHEMA.md
+SECURITY.md
+DEPLOYMENT_UBUNTU.md
+GITHUB_WORKFLOW.md
+BACKUP_RESTORE.md
+TROUBLESHOOTING.md
+TEST_REPORT.md
+DEPENDENCY_AUDIT.md
+CHANGELOG.md
+PRODUCTION_HANDOVER.md
+
+Also provide:
+
+- Final Android APK, if successfully built.
+- APK build instructions.
+- Backend source code.
+- Web dashboard source code.
+- Database migrations.
+- Deployment scripts.
+- OpenAPI specification.
+- Environment example.
+- CI configuration.
+- Architecture diagrams.
+- Known limitations.
+- Outstanding hardware-dependent verification.
+
+Never include real credentials in documentation.
+
+---
+
+# 21. FINAL ACCEPTANCE CRITERIA
+
+The project can be marked COMPLETE only when:
+
+[ ] Existing code audited.
+
+[ ] Existing working modules preserved.
+
+[ ] Android application builds successfully.
+
+[ ] Backend builds successfully.
+
+[ ] Web dashboard builds successfully.
+
+[ ] Database migrations work.
+
+[ ] Authentication works.
+
+[ ] API key authorization works.
+
+[ ] Organization isolation is tested.
+
+[ ] Device enrollment works.
+
+[ ] Device heartbeat works.
+
+[ ] SMS job creation works.
+
+[ ] Queue processing works.
+
+[ ] Android dispatch implementation is verified.
+
+[ ] Inbound SMS processing is tested.
+
+[ ] SMS status tracking is implemented.
+
+[ ] Multi-SIM routing is tested where hardware permits.
+
+[ ] OTP generation and verification work.
+
+[ ] Email processing works with a configured SMTP server.
+
+[ ] Webhooks work.
+
+[ ] Security tests pass.
+
+[ ] Documentation is complete.
+
+[ ] Deployment scripts are prepared.
+
+[ ] GitHub synchronization is verified.
+
+[ ] Final handover report is produced.
+
+For hardware-dependent items, explicitly distinguish software verification from physical-device verification.
+
+---
+
+# 22. AUTONOMOUS EXECUTION RULES
+
+You must follow these rules throughout the project:
+
+1. Work through the actual available repository, not imaginary files.
+2. Do not generate a superficial demo and call it production-ready.
+3. Do not leave TODOs for core functionality.
+4. Do not use fake API responses in production.
+5. Do not remove existing working features without justification.
+6. Do not create unnecessary duplicate backends.
+7. Do not introduce mandatory paid third-party gateway dependencies.
+8. Do not commit secrets.
+9. Do not silently ignore failing tests.
+10. Do not report unverified features as completed.
+11. Do not stop after planning.
+12. Do not ask the user to perform ordinary coding tasks.
+13. Maintain a progress and engineering decision log.
+14. Continue implementation until all accessible work is completed.
+15. If a blocker exists, complete all independent tasks before reporting it.
+16. Preserve compatibility and provide database migration and rollback paths.
+17. Never destructively modify production infrastructure without authorization.
+18. Prefer maintainable, documented and secure solutions over shortcuts.
+
+If your execution environment supports autonomous multi-step coding, use it.
+
+If you have access to a terminal, use it.
+
+If you have access to GitHub, use the authorized GitHub integration.
+
+If you have access to the existing project files, inspect and modify them directly.
+
+Do not merely explain what needs to be done. Execute it.
+
+---
+
+# 23. FINAL RESPONSE FORMAT
+
+At the end, produce a formal ALO Gateway Engineering Handover Report containing:
+
+1. Project completion summary.
+2. Final architecture.
+3. Implemented modules.
+4. Modified and created files.
+5. Android build result.
+6. Backend build result.
+7. Dashboard build result.
+8. Unit and integration test results.
+9. Security verification.
+10. External dependency inventory.
+11. Database migration status.
+12. GitHub repository URL.
+13. GitHub branch and commit hash.
+14. Ubuntu deployment instructions.
+15. APK location.
+16. Required production environment variables.
+17. Hardware-dependent verification.
+18. Known limitations.
+19. Any remaining blockers.
+
+Use clear statuses:
+
+PASS = Verified successfully.
+
+PARTIAL = Implemented but not fully verified.
+
+BLOCKED = Requires external authorization, hardware or infrastructure.
+
+NOT IMPLEMENTED = Not completed.
+
+Never label the project 100% complete unless the acceptance criteria have genuinely been satisfied.
+
+---
+
+# FINAL MISSION
+
+Deliver ALO Gateway as an original, independently owned, production-ready ALO Labs communication platform.
+
+We want the convenience and core functionality of an HTTPSMS/OpenSMS-style system without depending on their hosted services or paying another SMS gateway provider.
+
+ALO Labs must own and control the software, source code, Android application, backend, database, APIs, dashboard, device management and deployment process.
+
+Complete all possible engineering work in this execution session.
+
+Synchronize the finished project to the authorized GitHub repository.
+
+Prepare everything necessary for deployment on our Ubuntu server.
+
+Deliver the source code, working builds, documentation, tests, deployment tools and final handover.
+
+**Your job is to deliver the finished engineering product, not another development proposal.**
+
+BEGIN WITH THE FULL PROJECT AUDIT AND THEN EXECUTE THE COMPLETE IMPLEMENTATION.

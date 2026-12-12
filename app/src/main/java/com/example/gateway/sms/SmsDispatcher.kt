@@ -27,15 +27,28 @@ class SmsDispatcher(
     private val auditLogDao: AuditLogDao,
     private val prefsStore: GatewayPreferencesStore,
     private val smsLogDao: SmsLogDao? = null,
-    private val permissionsManager: SmsPermissionsManager = SmsPermissionsManager(context)
+    private val permissionChecker: SmsPermissionChecker = PermissionManager(context)
 ) {
     companion object {
         const val ACTION_SMS_SENT = "com.example.gateway.ACTION_SMS_SENT"
         const val ACTION_SMS_DELIVERED = "com.example.gateway.ACTION_SMS_DELIVERED"
+        const val ACTION_SMS_STATUS_UPDATED = "com.example.gateway.ACTION_SMS_STATUS_UPDATED"
         const val EXTRA_JOB_ID = "extra_job_id"
         const val EXTRA_PART_INDEX = "extra_part_index"
         const val EXTRA_TOTAL_PARTS = "extra_total_parts"
         const val EXTRA_SIM_SUB_ID = "extra_sim_sub_id"
+        const val EXTRA_STATUS = "extra_status"
+        const val EXTRA_DETAIL = "extra_detail"
+
+        fun broadcastStatusUpdate(context: Context, jobId: String, status: String, detail: String) {
+            val intent = Intent(ACTION_SMS_STATUS_UPDATED).apply {
+                setPackage(context.packageName)
+                putExtra(EXTRA_JOB_ID, jobId)
+                putExtra(EXTRA_STATUS, status)
+                putExtra(EXTRA_DETAIL, detail)
+            }
+            context.sendBroadcast(intent)
+        }
     }
 
     suspend fun dispatchJob(job: SmsJobEntity): SmsJobStatus {
@@ -52,12 +65,13 @@ class SmsDispatcher(
                 updatedAt = now
             )
         )
-        if (!permissionsManager.hasSendSmsPermission()) {
+        val accessResult = permissionChecker.verifyAccessBeforeSend()
+        if (accessResult is SmsAccessCheckResult.Denied) {
             smsJobDao.updateLifecycleStatus(
                 id = job.id,
                 status = SmsJobStatus.FAILED.name,
                 errorCode = "PERMISSION_DENIED",
-                errorMessage = "SEND_SMS permission is not granted on this device.",
+                errorMessage = accessResult.reason,
                 retryCount = job.retryCount,
                 nextRetryAt = null,
                 syncedToServer = false
@@ -65,7 +79,7 @@ class SmsDispatcher(
             smsLogDao?.updateDeliveryStatus(
                 id = job.id,
                 deliveryStatus = "FAILED",
-                errorReason = "SEND_SMS permission missing",
+                errorReason = accessResult.reason,
                 updatedAt = now
             )
             auditLogDao.insert(
@@ -73,9 +87,10 @@ class SmsDispatcher(
                     category = "DISPATCH",
                     severity = AuditSeverity.ERROR.name,
                     title = "SMS dispatch blocked",
-                    detail = "Job ${job.id.take(8)} failed: SEND_SMS permission missing."
+                    detail = "Job ${job.id.take(8)} failed: ${accessResult.reason}"
                 )
             )
+            broadcastStatusUpdate(context, job.id, SmsJobStatus.FAILED.name, accessResult.reason)
             return SmsJobStatus.FAILED
         }
 
@@ -204,6 +219,12 @@ class SmsDispatcher(
                     detail = "Job ${job.id.take(8)} (${parts.size} seg) -> ${job.recipient} via subId=${resolvedSubId ?: "default"}"
                 )
             )
+            broadcastStatusUpdate(
+                context,
+                job.id,
+                SmsJobStatus.SUBMITTED.name,
+                "${parts.size} seg -> ${job.recipient}"
+            )
             SmsJobStatus.SUBMITTED
         }.getOrElse { ex ->
             val nextRetry = now + SmsSegmentCalculator.computeRetryBackoffMillis(job.retryCount)
@@ -234,6 +255,7 @@ class SmsDispatcher(
                     detail = "Job ${job.id.take(8)}: ${ex.message}"
                 )
             )
+            broadcastStatusUpdate(context, job.id, SmsJobStatus.FAILED.name, errMsg)
             SmsJobStatus.FAILED
         }
     }

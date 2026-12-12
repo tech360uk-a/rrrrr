@@ -180,11 +180,13 @@ fun SimsScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Slot ${sim.slotIndex + 1} • ${sim.carrierName}",
+                                    text = "Slot ${sim.slotIndex + 1} • ${live?.operatorName ?: sim.carrierName}",
                                     style = MaterialTheme.typography.titleMedium
                                 )
+                                val formFactor = if (live?.isEmbedded == true) "eSIM" else "Physical"
+                                val netType = live?.networkType ?: "CELLULAR"
                                 Text(
-                                    text = "subId=${sim.subscriptionId} • MCC/MNC=${sim.mccMnc.ifBlank { "--" }} • ${sim.countryIso.ifBlank { "--" }}",
+                                    text = "subId=${sim.subscriptionId} • $formFactor • $netType • MCC/MNC=${sim.mccMnc.ifBlank { "--" }} • ${sim.countryIso.ifBlank { "--" }}",
                                     style = MonoLabelStyle,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -209,7 +211,8 @@ fun SimsScreen(
                             )
                             Text(
                                 text = "Signal: ${live?.signalLevel ?: 0}/4" +
-                                    (live?.signalDbm?.let { " ($it dBm)" } ?: ""),
+                                    (live?.signalDbm?.let { " ($it dBm)" } ?: "") +
+                                    (live?.signalQualityLabel?.let { " • $it" } ?: ""),
                                 style = MonoBodyStyle
                             )
                             Spacer(modifier = Modifier.weight(1f))
@@ -217,7 +220,7 @@ fun SimsScreen(
                                 StatusPill(label = "ROAMING", toneColor = AmberTelemetry)
                             } else {
                                 StatusPill(
-                                    label = if (sim.isEnabled) "READY" else "DISABLED",
+                                    label = if (sim.isEnabled) (live?.simStateLabel ?: "READY") else "DISABLED",
                                     toneColor = if (sim.isEnabled) EmeraldSignal else AmberTelemetry
                                 )
                             }

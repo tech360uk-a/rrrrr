@@ -1,0 +1,91 @@
+openapi: 3.0.3
+info:
+  title: ALO Gateway Local LAN & CRM Communication API
+  version: 1.0.0
+  description: >
+    Private REST contract exposed by LocalHttpGatewayServer (on-device LAN bridge)
+    and consumed from ALO Labs central CRM endpoints. All mutating gateway endpoints
+    enforce Keystore-backed credentials and HMAC-SHA256 signatures or x-api-key.
+servers:
+  - url: http://{deviceIp}:8080
+    variables:
+      deviceIp:
+        default: 127.0.0.1
+components:
+  securitySchemes:
+    ApiKeyHeader:
+      type: apiKey
+      in: header
+      name: x-api-key
+paths:
+  /health:
+    get:
+      summary: Gateway node health & queue depth
+      responses:
+        "200":
+          description: Node online telemetry snapshot
+  /v1/sms/send:
+    post:
+      summary: Enqueue and dispatch SMS through Android SIM modem
+      security:
+        - ApiKeyHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [to, message]
+              properties:
+                to: { type: string, example: "+8801711000000" }
+                message: { type: string, example: "Your ALO OTP is 482910" }
+                subscriptionId: { type: integer, nullable: true }
+      responses:
+        "200":
+          description: SMS job queued/submitted
+  /v1/otp/send:
+    post:
+      summary: Dispatch zero-cost private OTP across WhatsApp, Android SIM, or Gmail SMTP
+      security:
+        - ApiKeyHeader: []
+      responses:
+        "200":
+          description: OTP challenge stored and routed
+  /v1/otp/verify:
+    post:
+      summary: Verify SHA-256 OTP code with attempt limits & expiry
+      security:
+        - ApiKeyHeader: []
+      responses:
+        "200":
+          description: Verification outcome
+  /v1/control-center/summary:
+    get:
+      summary: Multi-company sender channels, AI gateways, and AloRE Engine blueprints
+      security:
+        - ApiKeyHeader: []
+      responses:
+        "200":
+          description: Control Center state summary
+  /v1/alore/analyze:
+    post:
+      summary: Analyze open-source repository protocol blueprint with AloRE Engine
+      security:
+        - ApiKeyHeader: []
+      responses:
+        "200":
+          description: Saved BlueprintAnalysisEntity summary
+  /v1/ai/prompt:
+    post:
+      summary: Forward prompt to configured free OpenAI-compatible AI gateway (Ollama/Groq/OpenRouter)
+      security:
+        - ApiKeyHeader: []
+      responses:
+        "200":
+          description: Normalized LLM completion response
+  /api/communication/v1/calls:
+    post:
+      summary: Upstream CRM endpoint for authenticated ALO WebRTC call setup
+      responses:
+        "200":
+          description: Call session & ephemeral TURN ICE credentials

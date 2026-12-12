@@ -45,8 +45,8 @@ class SmsStatusReceiver : BroadcastReceiver() {
                 when (action) {
                     SmsDispatcher.ACTION_SMS_SENT -> {
                         if (resultCode == Activity.RESULT_OK) {
-                            // Only advance to SENT if not already DELIVERED
-                            if (existing.status != SmsJobStatus.DELIVERED.name) {
+                            // Only advance to SENT if not already DELIVERED or FAILED
+                            if (existing.status != SmsJobStatus.DELIVERED.name && existing.status != SmsJobStatus.FAILED.name) {
                                 db.smsJobDao().updateLifecycleStatus(
                                     id = jobId,
                                     status = SmsJobStatus.SENT.name,
@@ -74,6 +74,12 @@ class SmsStatusReceiver : BroadcastReceiver() {
                                     title = "Radio accepted SMS (SENT)",
                                     detail = "Job ${jobId.take(8)} part ${partIndex + 1}/$totalParts sent to carrier."
                                 )
+                            )
+                            SmsDispatcher.broadcastStatusUpdate(
+                                context,
+                                jobId,
+                                SmsJobStatus.SENT.name,
+                                "Part ${partIndex + 1}/$totalParts sent to carrier"
                             )
                         } else {
                             val (errCode, errMsg) = mapSmsError(resultCode)
@@ -108,6 +114,12 @@ class SmsStatusReceiver : BroadcastReceiver() {
                                     detail = "Job ${jobId.take(8)}: $errMsg"
                                 )
                             )
+                            SmsDispatcher.broadcastStatusUpdate(
+                                context,
+                                jobId,
+                                SmsJobStatus.FAILED.name,
+                                "$errCode: $errMsg"
+                            )
                         }
                         repo.syncJobStatusIfRemote(jobId)
                         repo.emitJobWebhookEvent(jobId)
@@ -139,6 +151,12 @@ class SmsStatusReceiver : BroadcastReceiver() {
                                     detail = "Job ${jobId.take(8)} part ${partIndex + 1}/$totalParts DELIVERED."
                                 )
                             )
+                            SmsDispatcher.broadcastStatusUpdate(
+                                context,
+                                jobId,
+                                SmsJobStatus.DELIVERED.name,
+                                "Part ${partIndex + 1}/$totalParts delivered"
+                            )
                         } else {
                             db.smsJobDao().updateLifecycleStatus(
                                 id = jobId,
@@ -154,6 +172,12 @@ class SmsStatusReceiver : BroadcastReceiver() {
                                 deliveryStatus = SmsJobStatus.UNKNOWN.name,
                                 errorReason = "Delivery unconfirmed (result=$resultCode)",
                                 updatedAt = now
+                            )
+                            SmsDispatcher.broadcastStatusUpdate(
+                                context,
+                                jobId,
+                                SmsJobStatus.UNKNOWN.name,
+                                "Delivery unconfirmed (result=$resultCode)"
                             )
                         }
                         repo.syncJobStatusIfRemote(jobId)

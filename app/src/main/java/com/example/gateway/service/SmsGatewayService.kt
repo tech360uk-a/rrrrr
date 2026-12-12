@@ -5,17 +5,24 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.example.AloGatewayApp
 import com.example.MainActivity
 import com.example.R
 import com.example.gateway.data.local.AuditSeverity
 import com.example.gateway.security.EnrollmentStatus
+import com.example.gateway.sms.SmsAccessCheckResult
+import com.example.gateway.sms.SmsDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -27,14 +34,19 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Foreground dataSync service keeping the ALO Labs SMS Gateway heartbeat
- * and job polling loop resilient while the device operates as a gateway node.
+ * Foreground dataSync service keeping the ALO Labs SMS Gateway heartbeat,
+ * reactive Room DB watcher, BroadcastReceiver dispatch/delivery handler, and
+ * network recovery callback resilient while operating as a gateway node.
  */
 class SmsGatewayService : Service() {
 
     companion object {
         const val ACTION_START = "com.example.gateway.service.START"
         const val ACTION_STOP = "com.example.gateway.service.STOP"
+        const val ACTION_DISPATCH_SMS = "com.example.gateway.service.DISPATCH_SMS"
+        const val EXTRA_RECIPIENT = "extra_recipient"
+        const val EXTRA_BODY = "extra_body"
+        const val EXTRA_SIM_SUB_ID = "extra_sim_sub_id"
         private const val NOTIFICATION_ID = 4102
 
         fun start(context: Context) {
@@ -50,17 +62,97 @@ class SmsGatewayService : Service() {
             val intent = Intent(context, SmsGatewayService::class.java).apply { action = ACTION_STOP }
             context.startService(intent)
         }
+
+        fun requestDispatchBroadcast(
+            context: Context,
+            recipient: String,
+            body: String,
+            simSubscriptionId: Int? = null
+        ) {
+            val intent = Intent(ACTION_DISPATCH_SMS).apply {
+                setPackage(context.packageName)
+                putExtra(EXTRA_RECIPIENT, recipient)
+                putExtra(EXTRA_BODY, body)
+                if (simSubscriptionId != null) {
+                    putExtra(EXTRA_SIM_SUB_ID, simSubscriptionId)
+                }
+            }
+            context.sendBroadcast(intent)
+        }
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var workerJob: Job? = null
     private var dbWatcherJob: Job? = null
+    private var isReceiverRegistered = false
+    private var isNetworkCallbackRegistered = false
+    @Volatile
+    private var lastDeliveryBanner: String? = null
+
+    /**
+     * Equipped BroadcastReceiver capturing both explicit SMS dispatch requests
+     * and live SENT / DELIVERED / FAILED status intents from SmsDispatcher & SmsStatusReceiver.
+     */
+    internal val smsControlReceiver: BroadcastReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val app = applicationContext as? AloGatewayApp ?: return
+            val repo = app.container.repository
+            val permissionChecker = app.container.smsPermissionChecker
+
+            when (intent.action) {
+                ACTION_DISPATCH_SMS -> {
+                    val recipient = intent.getStringExtra(EXTRA_RECIPIENT)
+                    val body = intent.getStringExtra(EXTRA_BODY)
+                    val simSubId = intent.getIntExtra(EXTRA_SIM_SUB_ID, -1).takeIf { it > 0 }
+                    serviceScope.launch {
+                        if (!recipient.isNullOrBlank() && !body.isNullOrBlank()) {
+                            repo.enqueuePendingSmsTask(recipient, body, simSubId)
+                        }
+                        if (permissionChecker.verifyAccessBeforeSend() is SmsAccessCheckResult.Granted) {
+                            repo.dispatchPendingFromDatabaseLocked()
+                        }
+                    }
+                }
+
+                SmsDispatcher.ACTION_SMS_STATUS_UPDATED -> {
+                    val jobId = intent.getStringExtra(SmsDispatcher.EXTRA_JOB_ID).orEmpty()
+                    val status = intent.getStringExtra(SmsDispatcher.EXTRA_STATUS).orEmpty()
+                    val detail = intent.getStringExtra(SmsDispatcher.EXTRA_DETAIL).orEmpty()
+                    lastDeliveryBanner = "Job ${jobId.take(8)}: $status"
+                    updateNotification(
+                        title = "ALO Gateway • $status",
+                        text = if (detail.isNotBlank()) detail else "Updated job ${jobId.take(8)}"
+                    )
+                    serviceScope.launch {
+                        if (jobId.isNotBlank()) {
+                            repo.syncJobStatusIfRemote(jobId)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            val app = applicationContext as? AloGatewayApp ?: return
+            serviceScope.launch {
+                val repo = app.container.repository
+                repo.sendHeartbeat()
+                if (app.container.smsPermissionChecker.verifyAccessBeforeSend() is SmsAccessCheckResult.Granted) {
+                    repo.pollAndProcessJobs()
+                }
+            }
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         ensureNotificationChannel()
+        registerInternalReceiver()
+        registerNetworkMonitor()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -80,10 +172,35 @@ class SmsGatewayService : Service() {
         return START_STICKY
     }
 
+    private fun registerInternalReceiver() {
+        if (isReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(ACTION_DISPATCH_SMS)
+            addAction(SmsDispatcher.ACTION_SMS_STATUS_UPDATED)
+        }
+        ContextCompat.registerReceiver(
+            this,
+            smsControlReceiver,
+            filter,
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        isReceiverRegistered = true
+    }
+
+    private fun registerNetworkMonitor() {
+        if (isNetworkCallbackRegistered) return
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        runCatching {
+            cm.registerDefaultNetworkCallback(networkCallback)
+            isNetworkCallbackRegistered = true
+        }
+    }
+
     private fun startLoopsIfNeeded() {
         val app = applicationContext as? AloGatewayApp ?: return
         val repo = app.container.repository
         val localServer = app.container.localHttpServer
+        val permissionChecker = app.container.smsPermissionChecker
 
         if (dbWatcherJob?.isActive != true) {
             dbWatcherJob = serviceScope.launch {
@@ -95,7 +212,12 @@ class SmsGatewayService : Service() {
                         return@collect
                     }
                     if (pendingJobs.isNotEmpty()) {
-                        repo.dispatchPendingFromDatabaseLocked()
+                        when (val access = permissionChecker.verifyAccessBeforeSend()) {
+                            is SmsAccessCheckResult.Granted -> repo.dispatchPendingFromDatabaseLocked()
+                            is SmsAccessCheckResult.Denied -> {
+                                updateNotification("SMS Permission Required", access.reason)
+                            }
+                        }
                     }
                 }
             }
@@ -105,9 +227,10 @@ class SmsGatewayService : Service() {
 
         workerJob = serviceScope.launch {
             repo.prefsStore.updateGatewayRunning(true)
-            repo.logAudit("SERVICE", AuditSeverity.INFO, "Gateway relay service started", "Reactive local DB watcher & central sync active.")
+            repo.logAudit("SERVICE", AuditSeverity.INFO, "Gateway relay service started", "Reactive local DB watcher & BroadcastReceiver relay active.")
 
             var lastHeartbeatAt = 0L
+            var permissionWarningLogged = false
             while (isActive) {
                 val config = repo.configFlow.first()
                 if (config.localServerEnabled) {
@@ -133,15 +256,26 @@ class SmsGatewayService : Service() {
                     lastHeartbeatAt = now
                 }
 
-                repo.pollAndProcessJobs()
-                val queueDepth = repo.queueDepthFlow.first()
-                val localTag = if (config.localServerEnabled) "HTTP:${config.localServerPort} • " else ""
-                val statusSummary = if (config.hasDeviceToken) {
-                    "${localTag}Watching DB • Queue: $queueDepth"
+                val access = permissionChecker.verifyAccessBeforeSend()
+                if (access is SmsAccessCheckResult.Denied) {
+                    if (!permissionWarningLogged) {
+                        repo.logAudit("SERVICE", AuditSeverity.WARN, "SMS dispatch paused: permission missing", access.reason)
+                        permissionWarningLogged = true
+                    }
+                    updateNotification("SMS Permission Required", access.reason)
                 } else {
-                    "${localTag}Local DB Watcher • Queue: $queueDepth"
+                    permissionWarningLogged = false
+                    repo.pollAndProcessJobs()
+                    val queueDepth = repo.queueDepthFlow.first()
+                    val localTag = if (config.localServerEnabled) "HTTP:${config.localServerPort} • " else ""
+                    val deliverySuffix = lastDeliveryBanner?.let { " • $it" }.orEmpty()
+                    val statusSummary = if (config.hasDeviceToken) {
+                        "${localTag}Queue: $queueDepth$deliverySuffix"
+                    } else {
+                        "${localTag}DB Watcher • Queue: $queueDepth$deliverySuffix"
+                    }
+                    updateNotification("ALO Gateway Online", statusSummary)
                 }
-                updateNotification("ALO Gateway Online", statusSummary)
 
                 delay(config.pollingIntervalSeconds * 1000L)
             }
@@ -164,6 +298,15 @@ class SmsGatewayService : Service() {
     }
 
     override fun onDestroy() {
+        if (isReceiverRegistered) {
+            runCatching { unregisterReceiver(smsControlReceiver) }
+            isReceiverRegistered = false
+        }
+        if (isNetworkCallbackRegistered) {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            runCatching { cm?.unregisterNetworkCallback(networkCallback) }
+            isNetworkCallbackRegistered = false
+        }
         (applicationContext as? AloGatewayApp)?.container?.localHttpServer?.stop()
         dbWatcherJob?.cancel()
         workerJob?.cancel()
