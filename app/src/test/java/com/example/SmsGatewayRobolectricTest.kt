@@ -3,6 +3,17 @@ package com.example
 import android.Manifest
 import android.app.Application
 import android.content.Intent
+import android.net.Uri
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.gateway.data.local.AiGatewayEntity
@@ -10,14 +21,23 @@ import com.example.gateway.data.local.AloGatewayDatabase
 import com.example.gateway.data.local.BlueprintAnalysisEntity
 import com.example.gateway.data.local.OtpRecordEntity
 import com.example.gateway.data.local.SenderChannelEntity
+import com.example.gateway.data.local.SimConfigEntity
 import com.example.gateway.data.local.SmsJobEntity
 import com.example.gateway.data.local.SmsJobStatus
 import com.example.gateway.data.local.SmsLogEntity
+import com.example.gateway.security.EnrollmentStatus
+import com.example.gateway.security.GatewayConfig
 import com.example.gateway.service.SmsGatewayService
 import com.example.gateway.sms.PermissionManager
 import com.example.gateway.sms.SmsAccessCheckResult
 import com.example.gateway.sms.SmsDispatcher
+import com.example.gateway.telemetry.DeviceTelemetrySnapshot
+import com.example.gateway.telemetry.LiveSimInfo
 import com.example.gateway.telemetry.SimInfoManager
+import com.example.gateway.ui.GatewayUiState
+import com.example.gateway.ui.screens.EnrollmentScreen
+import com.example.gateway.ui.screens.SimsScreen
+import com.example.ui.theme.AloGatewayTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -25,6 +45,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -35,6 +56,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class SmsGatewayRobolectricTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
 
     private lateinit var app: Application
     private lateinit var db: AloGatewayDatabase
@@ -191,5 +215,153 @@ class SmsGatewayRobolectricTest {
         assertNotNull(db.otpRecordDao().findLatestActiveForRecipient("+8801711000000"))
         assertEquals(1, db.aiGatewayDao().getActive().size)
         assertEquals(1, db.blueprintAnalysisDao().observeAll().first().size)
+    }
+
+    @Test
+    fun `sims telemetry dashboard displays signal strength, carrier info, roaming banner, and slot details`() {
+        val uiState = GatewayUiState(
+            telemetry = DeviceTelemetrySnapshot(
+                batteryPercent = 91,
+                isCharging = true,
+                networkType = "WIFI",
+                isOnline = true,
+                hasSendSmsPermission = true,
+                hasReceiveSmsPermission = true,
+                hasReadPhoneStatePermission = true,
+                hasNotificationsPermission = true,
+                sims = listOf(
+                    LiveSimInfo(
+                        subscriptionId = 2,
+                        slotIndex = 0,
+                        displayName = "SIM 1",
+                        carrierName = "Grameenphone",
+                        countryIso = "BD",
+                        mccMnc = "47001",
+                        isRoaming = true,
+                        signalLevel = 4,
+                        signalDbm = -79,
+                        operatorName = "Grameenphone",
+                        isEmbedded = false,
+                        networkType = "5G NR",
+                        simStateLabel = "READY",
+                        signalQualityLabel = "EXCELLENT"
+                    )
+                ),
+                primarySignalDbm = -79
+            ),
+            simConfigs = listOf(
+                SimConfigEntity(
+                    subscriptionId = 2,
+                    slotIndex = 0,
+                    displayName = "SIM 1",
+                    carrierName = "Grameenphone",
+                    countryIso = "BD",
+                    mccMnc = "47001",
+                    isEnabled = true,
+                    perMinuteLimit = 20,
+                    sentToday = 14,
+                    failedToday = 1
+                )
+            )
+        )
+
+        composeRule.setContent {
+            AloGatewayTheme {
+                SimsScreen(
+                    state = uiState,
+                    onRefreshSims = {},
+                    onRequestPermissions = {},
+                    onToggleSim = { _, _ -> },
+                    onUpdateLimit = { _, _ -> },
+                    onSelectPreferredSim = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("sim_telemetry_dashboard").assertIsDisplayed()
+        composeRule.onNodeWithTag("sim_telemetry_dashboard").performScrollToNode(hasText("Carrier Roaming Detected"))
+        composeRule.onNodeWithText("Carrier Roaming Detected").assertIsDisplayed()
+        composeRule.onNodeWithTag("sim_telemetry_dashboard").performScrollToNode(hasText("-79 dBm RF power"))
+        composeRule.onNodeWithText("-79 dBm RF power").assertIsDisplayed()
+        composeRule.onNodeWithTag("sim_telemetry_dashboard").performScrollToNode(hasText("47001"))
+        composeRule.onNodeWithText("47001").assertIsDisplayed()
+        composeRule.onNodeWithText("5G NR").assertIsDisplayed()
+    }
+
+    @Test
+    fun `enrollment screen verifies qr payload, exposes bind CTA, and renders node pairing qr matrix`() {
+        var enrolledArgs: Triple<String, String, String>? = null
+        val uiState = GatewayUiState(
+            config = GatewayConfig(
+                deviceId = "alo-and-aabbcc112233",
+                organizationId = "ALO_CRM",
+                enrollmentStatus = EnrollmentStatus.ACTIVE,
+                hasDeviceSecret = true,
+                deviceSecretFingerprint = "abcd1234ef56"
+            ),
+            telemetry = DeviceTelemetrySnapshot(
+                batteryPercent = 88,
+                isCharging = false,
+                networkType = "WIFI",
+                isOnline = true,
+                hasSendSmsPermission = true,
+                hasReceiveSmsPermission = true,
+                hasReadPhoneStatePermission = true,
+                hasNotificationsPermission = true,
+                sims = emptyList(),
+                primarySignalDbm = null
+            )
+        )
+
+        composeRule.setContent {
+            AloGatewayTheme {
+                EnrollmentScreen(
+                    state = uiState,
+                    onBack = {},
+                    onRequestPermissions = {},
+                    onEnrollDevice = { token, url, name -> enrolledArgs = Triple(token, url, name) },
+                    onRegisterNode = { _, _, _, _ -> },
+                    onToggleRevealNodeCredentials = {},
+                    onClearPendingPayload = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("enrollment_screen")
+            .performScrollToNode(hasTestTag("qr_payload_input"))
+        composeRule.onNodeWithTag("qr_payload_input")
+            .performTextInput("alo://enroll?cluster=https://alolabs.net&token=alo_enroll_99887766&org=ALO_EDU")
+        composeRule.onNodeWithTag("enrollment_screen")
+            .performScrollToNode(hasTestTag("parse_qr_payload_button"))
+        composeRule.onNodeWithTag("parse_qr_payload_button").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("enrollment_screen")
+            .performScrollToNode(hasText("Decoded Cluster Provisioning Contract"))
+        composeRule.onNodeWithText("Decoded Cluster Provisioning Contract").assertIsDisplayed()
+        composeRule.onNodeWithTag("enrollment_screen")
+            .performScrollToNode(hasTestTag("complete_qr_enrollment_button"))
+        composeRule.onNodeWithTag("complete_qr_enrollment_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("alo_enroll_99887766", enrolledArgs?.first)
+        assertEquals("https://alolabs.net", enrolledArgs?.second)
+        composeRule.onNodeWithTag("enrollment_screen")
+            .performScrollToNode(hasTestTag("qr_code_matrix_canvas"))
+        composeRule.onNodeWithTag("qr_code_matrix_canvas")
+            .performScrollTo()
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun `manifest resolves alo enroll deep link to main activity`() {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("alo://enroll?cluster=https://alolabs.net&token=alo_enroll_12345678"))
+        val resolved = app.packageManager.queryIntentActivities(intent, 0)
+        assertTrue(resolved.any { it.activityInfo.packageName == app.packageName })
     }
 }

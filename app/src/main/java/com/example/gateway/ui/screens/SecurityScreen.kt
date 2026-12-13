@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.EnhancedEncryption
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -70,6 +71,7 @@ fun SecurityScreen(
         maxPerHour: Int,
         forwardInbound: Boolean
     ) -> Unit,
+    onOpenEnrollment: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val config = state.config
@@ -272,6 +274,18 @@ fun SecurityScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Revoke")
                         }
+                    }
+
+                    Button(
+                        onClick = onOpenEnrollment,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("security_open_qr_enrollment_button")
+                    ) {
+                        Icon(Icons.Default.QrCode2, contentDescription = null)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Open QR & Cluster Enrollment Flow")
                     }
                 }
             }

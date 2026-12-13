@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.BatteryStd
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Queue
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.Stop
@@ -71,6 +72,7 @@ fun OverviewScreen(
     onRegisterNode: (url: String, name: String, orgId: String, regenerateDeviceId: Boolean) -> Unit,
     onEnrollDevice: (token: String, url: String, name: String) -> Unit,
     onDismissRevealedNodeSecret: () -> Unit,
+    onOpenEnrollment: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val telemetry = state.telemetry
@@ -374,6 +376,46 @@ fun OverviewScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+        }
+
+        // QR Provisioning & Cluster Enrollment Launcher
+        item {
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, CyanElectric.copy(alpha = 0.45f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text("QR Provisioning & Cluster Enrollment", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "Bind node with ALO Labs backend via alo://enroll QR URI, admin token, or share this node's pairing QR.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Button(
+                        onClick = onOpenEnrollment,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("open_enrollment_button")
+                    ) {
+                        Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Enroll / QR")
+                    }
                 }
             }
         }

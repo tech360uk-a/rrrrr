@@ -60,6 +60,7 @@ import com.example.gateway.service.SmsGatewayService
 import com.example.gateway.sms.PermissionManager
 import com.example.gateway.ui.components.StatusPill
 import com.example.gateway.ui.screens.ApiHubScreen
+import com.example.gateway.ui.screens.EnrollmentScreen
 import com.example.gateway.ui.screens.OverviewScreen
 import com.example.gateway.ui.screens.QueueScreen
 import com.example.gateway.ui.screens.SecurityScreen
@@ -73,6 +74,7 @@ const val ROUTE_QUEUE = "queue"
 const val ROUTE_SIMS = "sims"
 const val ROUTE_API_HUB = "api_hub"
 const val ROUTE_SECURITY = "security"
+const val ROUTE_ENROLLMENT = "enrollment"
 
 private data class NavDestination(
     val route: String,
@@ -96,7 +98,9 @@ private val RAIL_DESTINATIONS = BOTTOM_DESTINATIONS +
 @Composable
 fun AloGatewayRoot(
     viewModel: GatewayViewModel,
-    callingViewModel: CallingViewModel
+    callingViewModel: CallingViewModel,
+    incomingProvisioningUri: String? = null,
+    onConsumeProvisioningUri: () -> Unit = {}
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val callingState by callingViewModel.uiState.collectAsStateWithLifecycle()
@@ -138,6 +142,14 @@ fun AloGatewayRoot(
             launchSingleTop = true
             restoreState = true
         }
+    }
+
+    LaunchedEffect(incomingProvisioningUri) {
+        val uri = incomingProvisioningUri ?: return@LaunchedEffect
+        if (viewModel.handleIncomingProvisioningUri(uri)) {
+            navigateTo(ROUTE_ENROLLMENT)
+        }
+        onConsumeProvisioningUri()
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -254,7 +266,8 @@ fun AloGatewayRoot(
                                 onSendHeartbeat = viewModel::sendHeartbeatNow,
                                 onRegisterNode = viewModel::registerGatewayNode,
                                 onEnrollDevice = viewModel::enrollDevice,
-                                onDismissRevealedNodeSecret = viewModel::clearRevealedNodeCredentials
+                                onDismissRevealedNodeSecret = viewModel::clearRevealedNodeCredentials,
+                                onOpenEnrollment = { navigateTo(ROUTE_ENROLLMENT) }
                             )
                         }
                         composable(ROUTE_CALLS) {
@@ -328,7 +341,23 @@ fun AloGatewayRoot(
                                         regenerateDeviceId = false
                                     )
                                 },
-                                onSaveSettings = viewModel::saveServerSettings
+                                onSaveSettings = viewModel::saveServerSettings,
+                                onOpenEnrollment = { navigateTo(ROUTE_ENROLLMENT) }
+                            )
+                        }
+                        composable(ROUTE_ENROLLMENT) {
+                            EnrollmentScreen(
+                                state = state,
+                                onBack = {
+                                    if (!navController.popBackStack()) {
+                                        navigateTo(ROUTE_OVERVIEW)
+                                    }
+                                },
+                                onRequestPermissions = { permissionLauncher.launch(requiredPermissions) },
+                                onEnrollDevice = viewModel::enrollDevice,
+                                onRegisterNode = viewModel::registerGatewayNode,
+                                onToggleRevealNodeCredentials = viewModel::toggleRevealNodeCredentials,
+                                onClearPendingPayload = viewModel::clearPendingProvisioningPayload
                             )
                         }
                     }

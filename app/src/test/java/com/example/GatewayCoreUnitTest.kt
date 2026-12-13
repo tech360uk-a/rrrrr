@@ -21,6 +21,9 @@ import com.example.gateway.otp.FreeSmtpClient
 import com.example.gateway.otp.ZeroCostOtpRouter
 import com.example.gateway.security.E2eeCipher
 import com.example.gateway.security.KeystoreCryptoManager
+import com.example.gateway.security.QrCodeEncoder
+import com.example.gateway.security.QrParseResult
+import com.example.gateway.security.QrProvisioningManager
 import com.example.gateway.server.ControlCenterWebHtml
 import com.example.gateway.sms.InboundSmsClassification
 import com.example.gateway.sms.PermissionManager
@@ -481,5 +484,51 @@ class GatewayCoreUnitTest {
         assertEquals("4G LTE", SimInfoManager.mapDataNetworkType(android.telephony.TelephonyManager.NETWORK_TYPE_LTE))
         assertEquals("READY", SimInfoManager.mapSimStateLabel(android.telephony.TelephonyManager.SIM_STATE_READY))
         assertEquals("ABSENT", SimInfoManager.mapSimStateLabel(android.telephony.TelephonyManager.SIM_STATE_ABSENT))
+    }
+
+    @Test
+    fun `qr provisioning manager parses alo uri and json, rejects http urls, and encodes valid qr matrix`() {
+        val uriResult = QrProvisioningManager.parseClusterProvisioningPayload(
+            "alo://enroll?cluster=https%3A%2F%2Falolabs.net&token=alo_enroll_98765432&org=ALO_ENGLISH&name=Dhaka-Node-01"
+        )
+        assertTrue(uriResult is QrParseResult.Success)
+        val payload = (uriResult as QrParseResult.Success).payload
+        assertEquals("https://alolabs.net", payload.clusterUrl)
+        assertEquals("alo_enroll_98765432", payload.enrollmentToken)
+        assertEquals("ALO_ENGLISH", payload.organizationId)
+        assertEquals("Dhaka-Node-01", payload.deviceName)
+
+        val jsonResult = QrProvisioningManager.parseClusterProvisioningPayload(
+            """{"clusterUrl":"https://hub.alolabs.net/","enrollmentToken":"alo_tok_12345678","organizationId":"CTG"}"""
+        )
+        assertTrue(jsonResult is QrParseResult.Success)
+        assertEquals("https://hub.alolabs.net", (jsonResult as QrParseResult.Success).payload.clusterUrl)
+
+        val insecure = QrProvisioningManager.parseClusterProvisioningPayload(
+            "alo://enroll?cluster=http%3A%2F%2Falolabs.net&token=alo_enroll_98765432"
+        )
+        assertTrue(insecure is QrParseResult.Error)
+
+        val pairingUri = QrProvisioningManager.buildNodePairingUri(
+            deviceId = "alo-and-1234567890ab",
+            clusterUrl = "https://alolabs.net/",
+            organizationId = "ALO_CRM",
+            deviceName = "Pixel Node",
+            secretFingerprint = "deadbeef1234"
+        )
+        assertTrue(pairingUri.startsWith("alo://node?"))
+        assertTrue(pairingUri.contains("id=alo-and-1234567890ab"))
+        assertFalse(pairingUri.contains("secret="))
+
+        val qr = QrCodeEncoder.encode(pairingUri)
+        assertTrue(qr.size >= 21)
+        // Top-left 7x7 finder pattern outer ring corners must be dark, center (3,3) must be dark, ring (1,1) light
+        assertTrue(qr.get(0, 0))
+        assertTrue(qr.get(6, 6))
+        assertTrue(qr.get(3, 3))
+        assertFalse(qr.get(1, 1))
+        // Bottom-left and top-right finder corners
+        assertTrue(qr.get(qr.size - 1, 0))
+        assertTrue(qr.get(0, qr.size - 1))
     }
 }

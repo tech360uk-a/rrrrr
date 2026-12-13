@@ -1,6 +1,7 @@
 package com.example.gateway.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -16,12 +17,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CellTower
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.SignalCellularAlt
 import androidx.compose.material.icons.filled.SimCard
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -33,12 +39,20 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.gateway.ui.GatewayUiState
 import com.example.gateway.ui.components.SectionTitle
 import com.example.gateway.ui.components.StatusPill
+import com.example.gateway.ui.components.TelemetryMetricCard
+import com.example.gateway.ui.components.formatTimestamp
 import com.example.ui.theme.AmberTelemetry
+import com.example.ui.theme.CoralAlert
 import com.example.ui.theme.CyanElectric
 import com.example.ui.theme.EmeraldSignal
 import com.example.ui.theme.MonoBodyStyle
@@ -54,11 +68,20 @@ fun SimsScreen(
     onSelectPreferredSim: (subId: Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val liveSimsMap = state.telemetry?.sims?.associateBy { it.subscriptionId }.orEmpty()
+    val liveSims = state.telemetry?.sims.orEmpty()
+    val liveSimsMap = liveSims.associateBy { it.subscriptionId }
     val hasPhonePermission = state.telemetry?.hasReadPhoneStatePermission == true
+    val enabledCount = state.simConfigs.count { it.isEnabled }
+    val roamingSims = liveSims.filter { it.isRoaming }
+    val primarySignalDbm = state.telemetry?.primarySignalDbm
+    val primarySignalQuality = liveSims.firstOrNull()?.signalQualityLabel ?: "NO_SIGNAL"
+    val totalSentToday = state.simConfigs.sumOf { it.sentToday }
+    val totalFailedToday = state.simConfigs.sumOf { it.failedToday }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("sim_telemetry_dashboard"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -69,8 +92,9 @@ fun SimsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 SectionTitle(
-                    title = "SIM Slot Routing",
-                    subtitle = "Multi-SIM rate limits & carrier telemetry",
+                    title = "SIM Telemetry Dashboard",
+                    subtitle = state.telemetry?.capturedAt?.let { "Radio scan: ${formatTimestamp(it)}" }
+                        ?: "Multi-SIM signal strength, carrier & roaming telemetry",
                     modifier = Modifier.weight(1f)
                 )
                 OutlinedButton(
@@ -82,6 +106,90 @@ fun SimsScreen(
                     Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Scan")
+                }
+            }
+        }
+
+        // Aggregate Telemetry Overview Row
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TelemetryMetricCard(
+                        title = "Active Slots",
+                        value = "$enabledCount / ${state.simConfigs.size}",
+                        subtitle = if (liveSims.isNotEmpty()) {
+                            liveSims.joinToString(" • ") { "Slot ${it.slotIndex + 1}" }
+                        } else {
+                            "Awaiting SIM hardware"
+                        },
+                        icon = Icons.Default.SimCard,
+                        accentColor = CyanElectric,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TelemetryMetricCard(
+                        title = "Signal Peak",
+                        value = primarySignalDbm?.let { "$it dBm" } ?: "-- dBm",
+                        subtitle = "Quality: $primarySignalQuality",
+                        icon = Icons.Default.SignalCellularAlt,
+                        accentColor = signalToneColor(liveSims.firstOrNull()?.signalLevel ?: 0),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TelemetryMetricCard(
+                        title = "Roaming Status",
+                        value = if (roamingSims.isEmpty()) "HOME" else "${roamingSims.size} ROAMING",
+                        subtitle = if (roamingSims.isEmpty()) {
+                            "All active SIMs on home carrier"
+                        } else {
+                            "Roaming on ${roamingSims.joinToString { it.operatorName }}"
+                        },
+                        icon = Icons.Default.Public,
+                        accentColor = if (roamingSims.isEmpty()) EmeraldSignal else AmberTelemetry,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TelemetryMetricCard(
+                        title = "Carrier Quota",
+                        value = "$totalSentToday sent",
+                        subtitle = "$totalFailedToday failed today",
+                        icon = Icons.Default.CellTower,
+                        accentColor = if (totalFailedToday > 0) AmberTelemetry else EmeraldSignal,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+
+        if (roamingSims.isNotEmpty()) {
+            item {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = AmberTelemetry.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, AmberTelemetry.copy(alpha = 0.5f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Default.Warning, contentDescription = null, tint = AmberTelemetry)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Carrier Roaming Detected", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "${roamingSims.joinToString { "Slot ${it.slotIndex + 1} (${it.operatorName} ${it.countryIso})" }} operating in roaming mode. Review SMS rate limits.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -101,13 +209,15 @@ fun SimsScreen(
                     ) {
                         Text("Phone State Permission Needed", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = "Grant READ_PHONE_STATE to enumerate active physical/eSIM subscriptions, MCC/MNC carrier codes, and signal strength.",
+                            text = "Grant READ_PHONE_STATE to enumerate active physical/eSIM subscriptions, MCC/MNC carrier codes, roaming state, and signal strength.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Button(
                             onClick = onRequestPermissions,
-                            modifier = Modifier.height(48.dp)
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("grant_sim_permission_button")
                         ) {
                             Text("Grant SIM Permission")
                         }
@@ -138,7 +248,7 @@ fun SimsScreen(
                         )
                         Text("No Active SIMs Detected", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = "Insert an active SIM or tap Scan after granting telephony permissions.",
+                            text = "Insert a physical SIM or provision an eSIM profile, then tap Scan to capture carrier, signal, and slot telemetry.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -147,21 +257,40 @@ fun SimsScreen(
             }
         } else {
             item {
-                FilterChip(
-                    selected = state.config.preferredSimSubscriptionId == -1,
-                    onClick = { onSelectPreferredSim(-1) },
-                    label = { Text("Automatic Round-Robin Across Enabled SIMs") },
-                    modifier = Modifier.testTag("sim_auto_round_robin_chip")
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = state.config.preferredSimSubscriptionId == -1,
+                        onClick = { onSelectPreferredSim(-1) },
+                        leadingIcon = {
+                            Icon(Icons.Default.Router, contentDescription = null, modifier = Modifier.size(16.dp))
+                        },
+                        label = { Text("Auto Round-Robin Routing") },
+                        modifier = Modifier.testTag("sim_auto_round_robin_chip")
+                    )
+                    Text(
+                        text = "${state.simConfigs.size} slot(s)",
+                        style = MonoLabelStyle,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
             items(state.simConfigs, key = { it.subscriptionId }) { sim ->
                 val live = liveSimsMap[sim.subscriptionId]
                 val isPreferred = state.config.preferredSimSubscriptionId == sim.subscriptionId
+                val signalLevel = live?.signalLevel ?: 0
+                val signalTone = signalToneColor(signalLevel)
+                val formFactor = if (live?.isEmbedded == true) "eSIM" else "Physical SIM"
+                val netType = live?.networkType ?: "CELLULAR"
 
                 Surface(
                     shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = if (isPreferred) 3.dp else 1.dp,
                     border = BorderStroke(
                         width = if (isPreferred) 1.5.dp else 1.dp,
                         color = if (isPreferred) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
@@ -171,22 +300,29 @@ fun SimsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        // Header Row: Carrier Identity & Slot Toggle
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "Slot ${sim.slotIndex + 1} • ${live?.operatorName ?: sim.carrierName}",
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                    if (isPreferred) {
+                                        StatusPill(label = "PRIMARY", toneColor = CyanElectric)
+                                    }
+                                }
                                 Text(
-                                    text = "Slot ${sim.slotIndex + 1} • ${live?.operatorName ?: sim.carrierName}",
-                                    style = MaterialTheme.typography.titleMedium
-                                )
-                                val formFactor = if (live?.isEmbedded == true) "eSIM" else "Physical"
-                                val netType = live?.networkType ?: "CELLULAR"
-                                Text(
-                                    text = "subId=${sim.subscriptionId} • $formFactor • $netType • MCC/MNC=${sim.mccMnc.ifBlank { "--" }} • ${sim.countryIso.ifBlank { "--" }}",
+                                    text = "$formFactor • $netType • subId=${sim.subscriptionId}",
                                     style = MonoLabelStyle,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -198,41 +334,83 @@ fun SimsScreen(
                             )
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        // Signal Strength Gauge + Roaming & Readiness Badges
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
                         ) {
-                            Icon(
-                                Icons.Default.SignalCellularAlt,
-                                contentDescription = null,
-                                tint = CyanElectric,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "Signal: ${live?.signalLevel ?: 0}/4" +
-                                    (live?.signalDbm?.let { " ($it dBm)" } ?: "") +
-                                    (live?.signalQualityLabel?.let { " • $it" } ?: ""),
-                                style = MonoBodyStyle
-                            )
-                            Spacer(modifier = Modifier.weight(1f))
-                            if (live?.isRoaming == true) {
-                                StatusPill(label = "ROAMING", toneColor = AmberTelemetry)
-                            } else {
-                                StatusPill(
-                                    label = if (sim.isEnabled) (live?.simStateLabel ?: "READY") else "DISABLED",
-                                    toneColor = if (sim.isEnabled) EmeraldSignal else AmberTelemetry
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                SimSignalMeter(
+                                    level = signalLevel,
+                                    activeColor = signalTone,
+                                    inactiveColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
                                 )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${live?.signalQualityLabel ?: "SCANNING"} • $signalLevel/4 bars",
+                                        style = MonoBodyStyle.copy(fontWeight = FontWeight.SemiBold),
+                                        color = signalTone
+                                    )
+                                    Text(
+                                        text = live?.signalDbm?.let { "$it dBm RF power" } ?: "Awaiting live dBm reading",
+                                        style = MonoLabelStyle,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Column(
+                                    horizontalAlignment = Alignment.End,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    StatusPill(
+                                        label = if (live?.isRoaming == true) "ROAMING" else "HOME",
+                                        toneColor = if (live?.isRoaming == true) AmberTelemetry else EmeraldSignal
+                                    )
+                                    StatusPill(
+                                        label = if (sim.isEnabled) (live?.simStateLabel ?: "READY") else "DISABLED",
+                                        toneColor = if (sim.isEnabled) CyanElectric else CoralAlert
+                                    )
+                                }
                             }
                         }
 
+                        // Structured Active Slot Telemetry Grid
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            SlotDetailBox(
+                                label = "MCC / MNC",
+                                value = sim.mccMnc.ifBlank { "--" },
+                                modifier = Modifier.weight(1f)
+                            )
+                            SlotDetailBox(
+                                label = "Country",
+                                value = sim.countryIso.ifBlank { "--" },
+                                modifier = Modifier.weight(1f)
+                            )
+                            SlotDetailBox(
+                                label = "Radio Tech",
+                                value = netType,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+
+                        // Per-SIM Rate Limit Stepper
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Rate limit: ${sim.perMinuteLimit} SMS/min",
+                                text = "Dispatch cap: ${sim.perMinuteLimit} SMS/min",
                                 style = MaterialTheme.typography.bodyMedium
                             )
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -256,16 +434,26 @@ fun SimsScreen(
                             }
                         }
 
+                        // Daily Counters & Preferred Route Selector
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "Sent: ${sim.sentToday} • Failed: ${sim.failedToday}",
-                                style = MonoLabelStyle,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Column {
+                                Text(
+                                    text = "Sent: ${sim.sentToday} • Failed: ${sim.failedToday}",
+                                    style = MonoLabelStyle,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                sim.lastUsedAt?.let { usedAt ->
+                                    Text(
+                                        text = "Last used: ${formatTimestamp(usedAt)}",
+                                        style = MonoLabelStyle,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                             FilterChip(
                                 selected = isPreferred,
                                 onClick = { onSelectPreferredSim(sim.subscriptionId) },
@@ -278,3 +466,67 @@ fun SimsScreen(
         }
     }
 }
+
+@Composable
+private fun SimSignalMeter(
+    level: Int,
+    activeColor: Color,
+    inactiveColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier.size(width = 34.dp, height = 26.dp)) {
+        val barCount = 4
+        val gap = 3.dp.toPx()
+        val barWidth = (size.width - gap * (barCount - 1)) / barCount
+        for (i in 0 until barCount) {
+            val heightFraction = (i + 1) / barCount.toFloat()
+            val barHeight = size.height * (0.3f + 0.7f * heightFraction)
+            val x = i * (barWidth + gap)
+            val y = size.height - barHeight
+            drawRoundRect(
+                color = if (i < level) activeColor else inactiveColor,
+                topLeft = Offset(x, y),
+                size = Size(barWidth, barHeight),
+                cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+            )
+        }
+    }
+}
+
+@Composable
+private fun SlotDetailBox(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = label,
+                style = MonoLabelStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = value,
+                style = MonoBodyStyle,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
+}
+
+private fun signalToneColor(level: Int): Color = when {
+    level >= 4 -> EmeraldSignal
+    level == 3 -> CyanElectric
+    level >= 1 -> AmberTelemetry
+    else -> CoralAlert
+}
+

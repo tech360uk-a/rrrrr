@@ -19,7 +19,10 @@ import com.example.gateway.data.remote.UsageSummaryResponse
 import com.example.gateway.data.repository.GatewayRepository
 import com.example.gateway.data.repository.OperationOutcome
 import com.example.gateway.otp.ZeroCostOtpDispatchResult
+import com.example.gateway.security.ClusterProvisioningPayload
 import com.example.gateway.security.GatewayConfig
+import com.example.gateway.security.QrParseResult
+import com.example.gateway.security.QrProvisioningManager
 import com.example.gateway.server.LocalHttpGatewayServer
 import com.example.gateway.telemetry.DeviceTelemetrySnapshot
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,6 +57,7 @@ data class GatewayUiState(
     val smsLogs: List<SmsLogEntity> = emptyList(),
     val lastAiOutput: Pair<String, Boolean>? = null,
     val lastOtpResult: ZeroCostOtpDispatchResult? = null,
+    val pendingProvisioningPayload: ClusterProvisioningPayload? = null,
     val localIpAddresses: List<String> = emptyList(),
     val revealedLocalApiKey: String? = null,
     val revealedNodeCredentials: Pair<String, String>? = null,
@@ -92,7 +96,8 @@ private data class RevealedStateBundle(
     val localApiKey: String?,
     val nodeCreds: Pair<String, String>?,
     val lastOtpResult: ZeroCostOtpDispatchResult?,
-    val lastAiOutput: Pair<String, Boolean>?
+    val lastAiOutput: Pair<String, Boolean>?,
+    val pendingProvisioning: ClusterProvisioningPayload?
 )
 
 private data class OpsUiState(
@@ -116,6 +121,7 @@ class GatewayViewModel(
     private val revealedNodeCredsFlow = MutableStateFlow<Pair<String, String>?>(null)
     private val lastOtpResultFlow = MutableStateFlow<ZeroCostOtpDispatchResult?>(null)
     private val lastAiOutputFlow = MutableStateFlow<Pair<String, Boolean>?>(null)
+    private val pendingProvisioningFlow = MutableStateFlow<ClusterProvisioningPayload?>(null)
 
     private val countsFlow = combine(
         repository.queueDepthFlow,
@@ -142,8 +148,11 @@ class GatewayViewModel(
         revealedLocalKeyFlow,
         revealedNodeCredsFlow,
         lastOtpResultFlow,
-        lastAiOutputFlow
-    ) { localKey, nodeCreds, otpRes, aiOut -> RevealedStateBundle(localKey, nodeCreds, otpRes, aiOut) }
+        lastAiOutputFlow,
+        pendingProvisioningFlow
+    ) { localKey, nodeCreds, otpRes, aiOut, pendingProv ->
+        RevealedStateBundle(localKey, nodeCreds, otpRes, aiOut, pendingProv)
+    }
 
     private val opsFlow = combine(
         busyFlow,
@@ -178,6 +187,7 @@ class GatewayViewModel(
             smsLogs = lists.smsLogs,
             lastAiOutput = ops.revealed.lastAiOutput,
             lastOtpResult = ops.revealed.lastOtpResult,
+            pendingProvisioningPayload = ops.revealed.pendingProvisioning,
             localIpAddresses = ops.localIps,
             revealedLocalApiKey = ops.revealed.localApiKey,
             revealedNodeCredentials = ops.revealed.nodeCreds,
@@ -209,6 +219,24 @@ class GatewayViewModel(
             telemetryFlow.value = repository.refreshTelemetry()
             localIpsFlow.value = LocalHttpGatewayServer.discoverLocalIpv4Addresses()
         }
+    }
+
+    fun handleIncomingProvisioningUri(rawUri: String): Boolean {
+        return when (val result = QrProvisioningManager.parseClusterProvisioningPayload(rawUri)) {
+            is QrParseResult.Success -> {
+                pendingProvisioningFlow.value = result.payload
+                setBanner("QR provisioning payload loaded for ${result.payload.clusterUrl}", isError = false)
+                true
+            }
+            is QrParseResult.Error -> {
+                setBanner(result.reason, isError = true)
+                false
+            }
+        }
+    }
+
+    fun clearPendingProvisioningPayload() {
+        pendingProvisioningFlow.value = null
     }
 
     fun enrollDevice(enrollmentToken: String, serverUrl: String, deviceName: String) {
