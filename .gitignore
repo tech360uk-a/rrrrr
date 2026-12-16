@@ -16,3 +16,7 @@
 local.properties
 .env
 debug.keystore
+
+/deploy/ubuntu/.env.production
+/deploy/ubuntu/nginx.rendered.conf
+/deploy/ubuntu/backups/

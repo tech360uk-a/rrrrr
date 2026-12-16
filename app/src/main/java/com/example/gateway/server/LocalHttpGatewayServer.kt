@@ -18,6 +18,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -25,6 +26,7 @@ import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import java.net.Inet4Address
 import java.net.NetworkInterface
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.nio.charset.StandardCharsets
@@ -46,12 +48,22 @@ class LocalHttpGatewayServer(
     private val controlCenterHandler: ControlCenterHttpHandler
 ) {
     private data class AuthPrincipal(
-        val isMasterKey: Boolean,
-        val project: com.example.gateway.calling.data.BoundProjectEntity? = null
-    )
+        val organizationId: String,
+        val companyCode: String,
+        val project: com.example.gateway.calling.data.BoundProjectEntity?,
+        val credentialId: String,
+        val permissions: Set<String>,
+        val deviceId: String
+    ) {
+        val isMasterKey get() = project == null
+        fun permits(permission: String) = isMasterKey || permission in permissions
+        val idempotencyScope get() = "$organizationId:${project?.id ?: "MASTER"}"
+    }
     companion object {
         private const val MAX_BODY_BYTES = 65_536
         private const val MAX_BULK_ITEMS = 50
+        private const val MAX_HEADERS = 48
+        private const val MAX_HEADER_BYTES = 16_384
 
         fun discoverLocalIpv4Addresses(): List<String> {
             return runCatching {
@@ -73,6 +85,7 @@ class LocalHttpGatewayServer(
         }
     }
 
+    private val connections = Semaphore(12)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile
     private var serverSocket: ServerSocket? = null
@@ -86,7 +99,8 @@ class LocalHttpGatewayServer(
         stop()
         acceptJob = scope.launch {
             runCatching {
-                val socket = ServerSocket(port)
+                // Plain HTTP is never exposed to the LAN; remote access requires a local secure tunnel.
+                val socket = ServerSocket(port, 32, InetAddress.getByName("127.0.0.1"))
                 serverSocket = socket
                 runningPort = port
                 database.auditLogDao().insert(
@@ -94,12 +108,19 @@ class LocalHttpGatewayServer(
                         category = "LOCAL_API",
                         severity = AuditSeverity.INFO.name,
                         title = "Private HTTP gateway listening",
-                        detail = "Bound on port $port (private ALO project keys enforced, zero public signup)."
+                        detail = "Loopback-only port $port; remote access requires a secure tunnel."
                     )
                 )
                 while (isActive && !socket.isClosed) {
                     val client = runCatching { socket.accept() }.getOrNull() ?: break
-                    launch { handleClient(client) }
+                    if (!connections.tryAcquire()) {
+                        client.close()
+                    } else {
+                        launch {
+                            try { handleClient(client) } catch (_: Exception) { client.close() }
+                            finally { connections.release() }
+                        }
+                    }
                 }
             }.onFailure { ex ->
                 runningPort = null
@@ -125,11 +146,15 @@ class LocalHttpGatewayServer(
 
     private suspend fun handleClient(socket: Socket) {
         socket.use { sock ->
-            sock.soTimeout = 10_000
+            sock.soTimeout = 2_000
+            val deadline = System.currentTimeMillis() + 10_000L
             val input = BufferedInputStream(sock.getInputStream())
             val output = sock.getOutputStream()
 
-            val requestLine = readLine(input) ?: return
+            val requestLine = try { readLine(input, deadline) } catch (_: IllegalArgumentException) {
+                writeJson(output, 431, errorJson("Request line too large or too slow"))
+                return
+            } ?: return
             val parts = requestLine.split(" ")
             if (parts.size < 2) {
                 writeJson(output, 400, errorJson("Malformed HTTP request line"))
@@ -141,10 +166,23 @@ class LocalHttpGatewayServer(
             val queryParams = parseQueryParams(fullTarget.substringAfter("?", ""))
 
             val headers = mutableMapOf<String, String>()
+            var headerBytes = 0
             while (true) {
-                val line = readLine(input) ?: break
+                val line = try { readLine(input, deadline) } catch (_: IllegalArgumentException) {
+                    writeJson(output, 431, errorJson("Request headers too large or too slow"))
+                    return
+                } ?: return
                 if (line.isEmpty()) break
+                headerBytes += line.length + 2
+                if (headers.size >= MAX_HEADERS || headerBytes > MAX_HEADER_BYTES) {
+                    writeJson(output, 431, errorJson("Request headers too large"))
+                    return
+                }
                 val idx = line.indexOf(':')
+                if (idx <= 0) {
+                    writeJson(output, 400, errorJson("Malformed header"))
+                    return
+                }
                 if (idx > 0) {
                     headers[line.substring(0, idx).trim().lowercase()] =
                         line.substring(idx + 1).trim()
@@ -173,7 +211,15 @@ class LocalHttpGatewayServer(
                 database.boundProjectDao().markUsed(prj.id, System.currentTimeMillis())
             }
 
+            if (headers.containsKey("transfer-encoding")) {
+                writeJson(output, 400, errorJson("Transfer-Encoding is unsupported"))
+                return
+            }
             val contentLength = headers["content-length"]?.toIntOrNull() ?: 0
+            if (contentLength < 0 || (headers.containsKey("content-length") && headers["content-length"]?.toIntOrNull() == null)) {
+                writeJson(output, 400, errorJson("Invalid Content-Length"))
+                return
+            }
             if (contentLength > MAX_BODY_BYTES) {
                 writeJson(output, 413, errorJson("Payload too large (max $MAX_BODY_BYTES bytes)"))
                 return
@@ -182,9 +228,17 @@ class LocalHttpGatewayServer(
                 val buf = ByteArray(contentLength)
                 var readTotal = 0
                 while (readTotal < contentLength) {
+                    if (System.currentTimeMillis() > deadline) {
+                        writeJson(output, 400, errorJson("Request timed out"))
+                        return
+                    }
                     val count = input.read(buf, readTotal, contentLength - readTotal)
                     if (count == -1) break
                     readTotal += count
+                }
+                if (readTotal != contentLength) {
+                    writeJson(output, 400, errorJson("Incomplete request body"))
+                    return
                 }
                 String(buf, 0, readTotal, StandardCharsets.UTF_8)
             } else {
@@ -198,14 +252,19 @@ class LocalHttpGatewayServer(
     private suspend fun authenticatePrincipal(expectedMaster: String, supplied: String): AuthPrincipal? {
         if (supplied.isBlank()) return null
         if (expectedMaster.isNotBlank() && constantTimeEquals(expectedMaster, supplied)) {
-            return AuthPrincipal(isMasterKey = true, project = null)
+            val config = prefsStore.configFlow.first()
+            return AuthPrincipal(config.organizationId, "ALL", null, "MASTER",
+                setOf("ALL"), config.deviceId)
         }
         val activeProjects = database.boundProjectDao().getActiveProjects()
         for (prj in activeProjects) {
             if (!prj.isPrivateLocked) continue
             val decrypted = crypto.decrypt(prj.encryptedApiKey)
             if (decrypted.isNotBlank() && constantTimeEquals(decrypted, supplied)) {
-                return AuthPrincipal(isMasterKey = false, project = prj)
+                val config = prefsStore.configFlow.first()
+                return AuthPrincipal(config.organizationId, prj.productCode.uppercase(), prj,
+                    prj.id, prj.allowedChannelsCsv.split(',').map { it.trim().uppercase() }.toSet(),
+                    config.deviceId)
             }
         }
         return null
@@ -219,6 +278,12 @@ class LocalHttpGatewayServer(
         principal: AuthPrincipal,
         output: OutputStream
     ) {
+        if (principal.project != null && (path.startsWith("/v1/control-center/") ||
+                    path.startsWith("/v1/ai/") || path.startsWith("/v1/alore/") ||
+                    path == "/v1/sims")) {
+            writeJson(output, 403, errorJson("Master credential required"))
+            return
+        }
         val controlCenterResult = controlCenterHandler.tryHandle(
             method = method,
             path = path,
@@ -233,6 +298,11 @@ class LocalHttpGatewayServer(
 
         when {
             method == "GET" && (path == "/v1/health" || path == "/health") -> {
+                if (principal.project != null) {
+                    writeJson(output, 200, JSONObject().put("ok", true).put("status", "online")
+                        .put("projectId", principal.project.id))
+                    return
+                }
                 val telemetry = telemetryCollector.captureAndSyncSimConfigs()
                 val queueDepth = database.smsJobDao().observeQueueDepth().first()
                 val config = prefsStore.configFlow.first()
@@ -289,6 +359,10 @@ class LocalHttpGatewayServer(
             }
 
             method == "GET" && path == "/v1/numbers" -> {
+                if (!principal.permits("SMS") && !principal.permits("OTP")) {
+                    writeJson(output, 403, errorJson("Sender channel permission required"))
+                    return
+                }
                 val prj = principal.project
                 val channels = database.senderChannelDao().getActiveOrdered()
                     .filter { ch ->
@@ -317,7 +391,15 @@ class LocalHttpGatewayServer(
                     return
                 }
                 val prj = principal.project
-                val companyCode = json.optString("companyCode", prj?.productCode ?: "ALO_EDUCATION")
+                if (!principal.permits("OTP")) {
+                    writeJson(output, 403, errorJson("OTP permission required"))
+                    return
+                }
+                val companyCode = json.optString("companyCode", prj?.productCode ?: "ALO_EDUCATION").trim().uppercase()
+                if (prj != null && companyCode != principal.companyCode) {
+                    writeJson(output, 403, errorJson("Company scope mismatch"))
+                    return
+                }
                 val phone = json.optString("phone", json.optString("to", ""))
                 val email = json.optString("email", "")
                 val preferWhatsApp = json.optBoolean("preferWhatsApp", true)
@@ -326,7 +408,9 @@ class LocalHttpGatewayServer(
                     recipientPhone = phone,
                     recipientEmail = email,
                     preferWhatsApp = preferWhatsApp,
-                    customBrandName = prj?.name.orEmpty()
+                    customBrandName = prj?.name.orEmpty(),
+                    projectId = prj?.id.orEmpty(),
+                    organizationId = if (prj == null) "" else principal.organizationId
                 )
                 if (otpRes.isSuccess) {
                     val out = otpRes.getOrThrow()
@@ -352,9 +436,19 @@ class LocalHttpGatewayServer(
                     writeJson(output, 400, errorJson("Invalid JSON payload"))
                     return
                 }
+                if (!principal.permits("OTP")) {
+                    writeJson(output, 403, errorJson("OTP permission required"))
+                    return
+                }
+                val company = json.optString("companyCode", principal.project?.productCode ?: "ALO_EDUCATION").trim().uppercase()
+                if (principal.project != null && company != principal.companyCode) {
+                    writeJson(output, 403, errorJson("Company scope mismatch"))
+                    return
+                }
                 val recipient = json.optString("recipient", json.optString("phone", json.optString("email", "")))
                 val code = json.optString("code", "")
-                val verify = zeroCostOtpRouter.verifyOtp(recipient, code)
+                val verify = zeroCostOtpRouter.verifyOtp(recipient, code, company,
+                    principal.project?.id.orEmpty(), if (principal.isMasterKey) "" else principal.organizationId)
                 writeJson(output, if (verify.verified) 200 else 400, JSONObject().apply {
                     put("ok", verify.verified)
                     put("verified", verify.verified)
@@ -366,8 +460,8 @@ class LocalHttpGatewayServer(
 
             method == "POST" && path == "/v1/messages/send" -> {
                 val prj = principal.project
-                if (prj != null && !prj.allowedChannelsCsv.contains("SMS", ignoreCase = true)) {
-                    writeJson(output, 403, errorJson("Project '${prj.name}' is not permitted on SMS channel"))
+                if (!principal.permits("SMS")) {
+                    writeJson(output, 403, errorJson("SMS permission required"))
                     return
                 }
                 val json = runCatching { JSONObject(body) }.getOrNull()
@@ -375,14 +469,14 @@ class LocalHttpGatewayServer(
                     writeJson(output, 400, errorJson("Invalid JSON payload"))
                     return
                 }
-                val result = enqueueAndDispatchFromJson(json, prj)
+                val result = enqueueAndDispatchFromJson(json, principal)
                 writeJson(output, result.first, result.second)
             }
 
             method == "POST" && path == "/v1/messages/bulk" -> {
                 val prj = principal.project
-                if (prj != null && !prj.allowedChannelsCsv.contains("SMS", ignoreCase = true)) {
-                    writeJson(output, 403, errorJson("Project '${prj.name}' is not permitted on SMS channel"))
+                if (!principal.permits("SMS")) {
+                    writeJson(output, 403, errorJson("SMS permission required"))
                     return
                 }
                 val json = runCatching { JSONObject(body) }.getOrNull()
@@ -398,15 +492,22 @@ class LocalHttpGatewayServer(
                 val results = JSONArray()
                 for (i in 0 until items.length()) {
                     val item = items.optJSONObject(i) ?: continue
-                    val (_, resJson) = enqueueAndDispatchFromJson(item, prj)
+                    val (_, resJson) = enqueueAndDispatchFromJson(item, principal)
                     results.put(resJson)
                 }
                 writeJson(output, 202, JSONObject().put("ok", true).put("results", results))
             }
 
             method == "GET" && path == "/v1/messages" -> {
-                val jobs = database.smsJobDao().observeRecentJobs().first().take(50)
-                val inbound = database.inboundSmsDao().observeRecentInbound().first().take(50)
+                if (!principal.permits("SMS")) {
+                    writeJson(output, 403, errorJson("SMS permission required"))
+                    return
+                }
+                val jobs = database.smsJobDao().observeRecentJobs().first()
+                    .filter { principal.isMasterKey || it.direction == "PRJ:${principal.project?.id}" }.take(50)
+                // Inbound messages have no project ownership. Never disclose them to project keys.
+                val inbound = if (principal.isMasterKey) database.inboundSmsDao().observeRecentInbound().first().take(50)
+                    else emptyList()
                 val outboundArr = JSONArray().apply { jobs.forEach { put(jobToJson(it)) } }
                 val inboundArr = JSONArray().apply {
                     inbound.forEach { sms ->
@@ -429,7 +530,11 @@ class LocalHttpGatewayServer(
             method == "GET" && path.startsWith("/v1/messages/") -> {
                 val id = path.removePrefix("/v1/messages/").trim()
                 val job = database.smsJobDao().getById(id)
-                if (job == null) {
+                if (!principal.permits("SMS")) {
+                    writeJson(output, 403, errorJson("SMS permission required"))
+                    return
+                }
+                if (job == null || (!principal.isMasterKey && job.direction != "PRJ:${principal.project?.id}")) {
                     writeJson(output, 404, errorJson("Message not found"))
                 } else {
                     writeJson(output, 200, JSONObject().put("ok", true).put("data", jobToJson(job)))
@@ -442,11 +547,16 @@ class LocalHttpGatewayServer(
 
     private suspend fun enqueueAndDispatchFromJson(
         json: JSONObject,
-        project: com.example.gateway.calling.data.BoundProjectEntity? = null
+        principal: AuthPrincipal
     ): Pair<Int, JSONObject> {
+        val project = principal.project
         val to = json.optString("to", "").trim()
         val rawContent = json.optString("content", json.optString("message", ""))
         val encryptedFlag = json.optBoolean("encrypted", false)
+        if (project?.assignedSimSubscriptionId != null && json.has("simSubscriptionId") &&
+            json.optInt("simSubscriptionId") != project.assignedSimSubscriptionId) {
+            return 403 to errorJson("Project SIM scope mismatch")
+        }
         val simSubId = if (json.has("simSubscriptionId") && !json.isNull("simSubscriptionId")) {
             json.optInt("simSubscriptionId")
         } else {
@@ -473,14 +583,20 @@ class LocalHttpGatewayServer(
             rawContent
         }
 
-        // Idempotency check
-        val existing = database.smsJobDao().getByIdempotencyKey(idempotency)
-        if (existing != null) {
-            return 200 to JSONObject().apply {
-                put("ok", true)
-                put("deduplicated", true)
-                put("data", jobToJson(existing))
+        val fingerprint = MessageDigest.getInstance("SHA-256")
+            .digest("$to\u0000$resolvedContent\u0000${simSubId ?: -1}".toByteArray(StandardCharsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        suspend fun duplicate(): Pair<Int, JSONObject> {
+            val existing = database.smsJobDao().getByScopedIdempotencyKey(principal.idempotencyScope, idempotency)
+                ?: return 409 to errorJson("Idempotency reservation conflict")
+            if (existing.payloadFingerprint != fingerprint) {
+                return 409 to errorJson("Idempotency key reused with a different payload")
             }
+            return 200 to JSONObject().put("ok", true).put("deduplicated", true)
+                .put("data", jobToJson(existing))
+        }
+        if (database.smsJobDao().getByScopedIdempotencyKey(principal.idempotencyScope, idempotency) != null) {
+            return duplicate()
         }
 
         val segInfo = SmsSegmentCalculator.analyze(resolvedContent)
@@ -489,6 +605,8 @@ class LocalHttpGatewayServer(
             id = jobId,
             remoteJobId = null,
             idempotencyKey = idempotency,
+            idempotencyScope = principal.idempotencyScope,
+            payloadFingerprint = fingerprint,
             recipient = SmsSegmentCalculator.normalizePhoneNumber(to),
             body = resolvedContent,
             simSubscriptionId = simSubId,
@@ -500,7 +618,7 @@ class LocalHttpGatewayServer(
             direction = project?.let { "PRJ:${it.id}" } ?: "LOCAL_API",
             campaignId = project?.productCode
         )
-        database.smsJobDao().upsert(job)
+        if (database.smsJobDao().insertIfAbsent(job) == -1L) return duplicate()
         smsDispatcher.dispatchJob(job)
         val updated = database.smsJobDao().getById(jobId) ?: job
         return 202 to JSONObject().apply {
@@ -537,6 +655,8 @@ class LocalHttpGatewayServer(
             403 -> "Forbidden"
             404 -> "Not Found"
             413 -> "Payload Too Large"
+            431 -> "Request Header Fields Too Large"
+            409 -> "Conflict"
             422 -> "Unprocessable Entity"
             502 -> "Bad Gateway"
             else -> "Error"
@@ -546,6 +666,8 @@ class LocalHttpGatewayServer(
             append("HTTP/1.1 $statusCode $statusText\r\n")
             append("Content-Type: application/json; charset=utf-8\r\n")
             append("Content-Length: ${payloadBytes.size}\r\n")
+            append("Cache-Control: no-store\r\n")
+            append("X-Content-Type-Options: nosniff\r\n")
             append("Connection: close\r\n\r\n")
         }.toByteArray(StandardCharsets.US_ASCII)
         output.write(header)
@@ -559,6 +681,8 @@ class LocalHttpGatewayServer(
             append("HTTP/1.1 $statusCode OK\r\n")
             append("Content-Type: text/html; charset=utf-8\r\n")
             append("Content-Length: ${payloadBytes.size}\r\n")
+            append("Cache-Control: no-store\r\n")
+            append("X-Content-Type-Options: nosniff\r\n")
             append("Connection: close\r\n\r\n")
         }.toByteArray(StandardCharsets.US_ASCII)
         output.write(header)
@@ -581,10 +705,11 @@ class LocalHttpGatewayServer(
             .toMap()
     }
 
-    private fun readLine(input: BufferedInputStream): String? {
+    private fun readLine(input: BufferedInputStream, deadline: Long): String? {
         val baos = ByteArrayOutputStream()
         var foundAny = false
         while (true) {
+            if (System.currentTimeMillis() > deadline) throw IllegalArgumentException("Request timeout")
             val b = input.read()
             if (b == -1) {
                 return if (foundAny) baos.toString(StandardCharsets.US_ASCII.name()) else null
@@ -592,7 +717,7 @@ class LocalHttpGatewayServer(
             foundAny = true
             if (b == '\n'.code) break
             if (b != '\r'.code) baos.write(b)
-            if (baos.size() > 8192) break
+            if (baos.size() > 8192) throw IllegalArgumentException("Request line or header too long")
         }
         return baos.toString(StandardCharsets.US_ASCII.name())
     }

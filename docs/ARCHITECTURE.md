@@ -13,7 +13,7 @@
    - `SimInfoManager` + `DeviceTelemetryCollector`: Enumerates physical/eSIM subscriptions, MCC/MNC, operator strings, cellular radio tech, SIM readiness, and signal dBm levels behind `READ_PHONE_STATE`.
 
 3. **Persistence & Cryptography (`gateway.data.local`, `gateway.security`)**
-   - `AloGatewayDatabase` (Room v6): Offline-first transactional source of truth with explicit migrations (`MIGRATION_1_2` .. `MIGRATION_5_6`).
+   - `AloGatewayDatabase` (Room v8): Offline-first transactional source of truth with explicit migrations (`MIGRATION_1_2` .. `MIGRATION_7_8`).
    - `KeystoreCryptoManager` & `GatewayPreferencesStore`: Android Keystore AES-GCM encryption for device tokens, HMAC secrets, E2EE passphrases, and local HTTP `x-api-key` storage.
 
 4. **Embedded Control Center, OTP Router & WebRTC Calling**

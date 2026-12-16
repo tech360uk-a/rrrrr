@@ -26,6 +26,10 @@ interface BoundProjectDao {
     @Query("UPDATE bound_projects SET lastUsedAt = :usedAt WHERE id = :id")
     suspend fun markUsed(id: String, usedAt: Long)
 
+    @Query("UPDATE bound_projects SET encryptedApiKey = '', encryptedWebhookSecret = '', isActive = 0 " +
+        "WHERE encryptedApiKey LIKE 'RAW:%' OR encryptedWebhookSecret LIKE 'RAW:%'")
+    suspend fun purgeLegacyPlaintextKeys()
+
     @Query("DELETE FROM bound_projects WHERE id = :id")
     suspend fun delete(id: String)
 }

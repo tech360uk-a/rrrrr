@@ -202,13 +202,12 @@ class CallingRepository(
         branchId: String
     ): OperationOutcome<List<CounselorDirectoryItem>> {
         val config = prefsStore.configFlow.first()
-        networkClient.updateBaseUrl(config.serverBaseUrl)
         val token = prefsStore.getDecryptedPublicApiKey().ifBlank { prefsStore.getDecryptedDeviceToken() }
         if (token.isBlank()) {
             return OperationOutcome.Failure("Configure an ALO API Key or Device Token to query live counselor presence from ${config.serverBaseUrl}.")
         }
         return runCatching {
-            val res = networkClient.callingApi.getAvailableCounselors(
+            val res = networkClient.callingApiFor(prefsStore.configFlow.first().serverBaseUrl).getAvailableCounselors(
                 bearerToken = "Bearer $token",
                 actorRole = actorRole.name,
                 branchId = branchId,
@@ -248,13 +247,12 @@ class CallingRepository(
     ): OperationOutcome<CounselorPresence> {
         _counselorPresence.value = presence
         val config = prefsStore.configFlow.first()
-        networkClient.updateBaseUrl(config.serverBaseUrl)
         val token = prefsStore.getDecryptedPublicApiKey().ifBlank { prefsStore.getDecryptedDeviceToken() }
         if (token.isBlank()) {
             return OperationOutcome.Failure("Local presence set to ${presence.label}; configure API token to sync with server.")
         }
         return runCatching {
-            val res = networkClient.callingApi.updateCounselorPresence(
+            val res = networkClient.callingApiFor(prefsStore.configFlow.first().serverBaseUrl).updateCounselorPresence(
                 bearerToken = "Bearer $token",
                 requestId = UUID.randomUUID().toString(),
                 body = PresenceUpdateRequest(counselorId = counselorId, branchId = branchId, presence = presence.name)
@@ -299,7 +297,6 @@ class CallingRepository(
         }
 
         val config = prefsStore.configFlow.first()
-        networkClient.updateBaseUrl(config.serverBaseUrl)
         val token = prefsStore.getDecryptedPublicApiKey().ifBlank { prefsStore.getDecryptedDeviceToken() }
         if (token.isBlank()) {
             return OperationOutcome.Failure("Signaling requires an ALO API Key or Device Token configured in Security/Projects.")
@@ -329,7 +326,7 @@ class CallingRepository(
         )
 
         return runCatching {
-            val res = networkClient.callingApi.initiateCall(
+            val res = networkClient.callingApiFor(prefsStore.configFlow.first().serverBaseUrl).initiateCall(
                 bearerToken = "Bearer $token",
                 requestId = UUID.randomUUID().toString(),
                 body = InitiateCallRequest(
@@ -561,11 +558,10 @@ class CallingRepository(
         if (!hasMicPermission) return OperationOutcome.Failure("Grant microphone permission before accepting audio/video call.")
 
         val config = prefsStore.configFlow.first()
-        networkClient.updateBaseUrl(config.serverBaseUrl)
         val token = prefsStore.getDecryptedPublicApiKey().ifBlank { prefsStore.getDecryptedDeviceToken() }
 
         return runCatching {
-            val res = networkClient.callingApi.acceptCall(
+            val res = networkClient.callingApiFor(prefsStore.configFlow.first().serverBaseUrl).acceptCall(
                 callId = current.callId,
                 bearerToken = "Bearer $token",
                 requestId = UUID.randomUUID().toString(),
@@ -611,7 +607,7 @@ class CallingRepository(
             val token = prefsStore.getDecryptedPublicApiKey().ifBlank { prefsStore.getDecryptedDeviceToken() }
             if (token.isNotBlank()) {
                 runCatching {
-                    networkClient.callingApi.endCall(
+                    networkClient.callingApiFor(prefsStore.configFlow.first().serverBaseUrl).endCall(
                         callId = callId,
                         bearerToken = "Bearer $token",
                         requestId = UUID.randomUUID().toString(),
@@ -636,7 +632,7 @@ class CallingRepository(
         }
         val token = prefsStore.getDecryptedPublicApiKey().ifBlank { prefsStore.getDecryptedDeviceToken() }
         return runCatching {
-            val res = networkClient.callingApi.transferCall(
+            val res = networkClient.callingApiFor(prefsStore.configFlow.first().serverBaseUrl).transferCall(
                 callId = current.callId,
                 bearerToken = "Bearer $token",
                 requestId = UUID.randomUUID().toString(),
@@ -758,7 +754,7 @@ class CallingRepository(
         val token = prefsStore.getDecryptedPublicApiKey().ifBlank { prefsStore.getDecryptedDeviceToken() }
         if (token.isNotBlank()) {
             runCatching {
-                networkClient.callingApi.submitFeedback(
+                networkClient.callingApiFor(prefsStore.configFlow.first().serverBaseUrl).submitFeedback(
                     callId = callId,
                     bearerToken = "Bearer $token",
                     requestId = UUID.randomUUID().toString(),

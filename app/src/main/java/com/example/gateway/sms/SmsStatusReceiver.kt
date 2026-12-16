@@ -37,153 +37,34 @@ class SmsStatusReceiver : BroadcastReceiver() {
 
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                val repo = app.container.repository
                 val db = app.container.database
-                val existing = db.smsJobDao().getById(jobId) ?: return@launch
+                val parts = db.smsSegmentDao().getForJob(jobId)
+                if (partIndex !in parts.indices || parts[partIndex].totalParts != totalParts) return@launch
+                val delivered = action == SmsDispatcher.ACTION_SMS_DELIVERED
+                if (!delivered && action != SmsDispatcher.ACTION_SMS_SENT) return@launch
+                val success = resultCode == Activity.RESULT_OK
+                val reason = if (success) null else if (delivered) "Carrier delivery unconfirmed ($resultCode)"
+                    else mapSmsError(resultCode).let { "${it.first}: ${it.second}" }
                 val now = System.currentTimeMillis()
-
-                when (action) {
-                    SmsDispatcher.ACTION_SMS_SENT -> {
-                        if (resultCode == Activity.RESULT_OK) {
-                            // Only advance to SENT if not already DELIVERED or FAILED
-                            if (existing.status != SmsJobStatus.DELIVERED.name && existing.status != SmsJobStatus.FAILED.name) {
-                                db.smsJobDao().updateLifecycleStatus(
-                                    id = jobId,
-                                    status = SmsJobStatus.SENT.name,
-                                    sentAt = now,
-                                    errorCode = null,
-                                    errorMessage = null,
-                                    retryCount = existing.retryCount,
-                                    nextRetryAt = null,
-                                    syncedToServer = false
-                                )
-                                db.smsLogDao().updateDeliveryStatus(
-                                    id = jobId,
-                                    deliveryStatus = SmsJobStatus.SENT.name,
-                                    errorReason = null,
-                                    updatedAt = now
-                                )
-                                if (simSubId > 0 && partIndex == totalParts - 1) {
-                                    db.simConfigDao().incrementSent(simSubId, now)
-                                }
-                            }
-                            db.auditLogDao().insert(
-                                AuditLogEntity(
-                                    category = "DELIVERY",
-                                    severity = AuditSeverity.INFO.name,
-                                    title = "Radio accepted SMS (SENT)",
-                                    detail = "Job ${jobId.take(8)} part ${partIndex + 1}/$totalParts sent to carrier."
-                                )
-                            )
-                            SmsDispatcher.broadcastStatusUpdate(
-                                context,
-                                jobId,
-                                SmsJobStatus.SENT.name,
-                                "Part ${partIndex + 1}/$totalParts sent to carrier"
-                            )
-                        } else {
-                            val (errCode, errMsg) = mapSmsError(resultCode)
-                            val nextRetry = if (existing.retryCount + 1 < existing.maxRetries) {
-                                now + SmsSegmentCalculator.computeRetryBackoffMillis(existing.retryCount)
-                            } else {
-                                null
-                            }
-                            db.smsJobDao().updateLifecycleStatus(
-                                id = jobId,
-                                status = SmsJobStatus.FAILED.name,
-                                errorCode = errCode,
-                                errorMessage = errMsg,
-                                retryCount = existing.retryCount + 1,
-                                nextRetryAt = nextRetry,
-                                syncedToServer = false
-                            )
-                            db.smsLogDao().updateDeliveryStatus(
-                                id = jobId,
-                                deliveryStatus = SmsJobStatus.FAILED.name,
-                                errorReason = "$errCode: $errMsg",
-                                updatedAt = now
-                            )
-                            if (simSubId > 0) {
-                                db.simConfigDao().incrementFailed(simSubId, now)
-                            }
-                            db.auditLogDao().insert(
-                                AuditLogEntity(
-                                    category = "DELIVERY",
-                                    severity = AuditSeverity.ERROR.name,
-                                    title = "SMS send failed ($errCode)",
-                                    detail = "Job ${jobId.take(8)}: $errMsg"
-                                )
-                            )
-                            SmsDispatcher.broadcastStatusUpdate(
-                                context,
-                                jobId,
-                                SmsJobStatus.FAILED.name,
-                                "$errCode: $errMsg"
-                            )
-                        }
-                        repo.syncJobStatusIfRemote(jobId)
-                        repo.emitJobWebhookEvent(jobId)
-                    }
-
-                    SmsDispatcher.ACTION_SMS_DELIVERED -> {
-                        if (resultCode == Activity.RESULT_OK) {
-                            db.smsJobDao().updateLifecycleStatus(
-                                id = jobId,
-                                status = SmsJobStatus.DELIVERED.name,
-                                deliveredAt = now,
-                                errorCode = null,
-                                errorMessage = null,
-                                retryCount = existing.retryCount,
-                                nextRetryAt = null,
-                                syncedToServer = false
-                            )
-                            db.smsLogDao().updateDeliveryStatus(
-                                id = jobId,
-                                deliveryStatus = SmsJobStatus.DELIVERED.name,
-                                errorReason = null,
-                                updatedAt = now
-                            )
-                            db.auditLogDao().insert(
-                                AuditLogEntity(
-                                    category = "DELIVERY",
-                                    severity = AuditSeverity.INFO.name,
-                                    title = "Carrier confirmed delivery",
-                                    detail = "Job ${jobId.take(8)} part ${partIndex + 1}/$totalParts DELIVERED."
-                                )
-                            )
-                            SmsDispatcher.broadcastStatusUpdate(
-                                context,
-                                jobId,
-                                SmsJobStatus.DELIVERED.name,
-                                "Part ${partIndex + 1}/$totalParts delivered"
-                            )
-                        } else {
-                            db.smsJobDao().updateLifecycleStatus(
-                                id = jobId,
-                                status = SmsJobStatus.UNKNOWN.name,
-                                errorCode = "DELIVERY_UNCONFIRMED",
-                                errorMessage = "Carrier delivery report returned result=$resultCode",
-                                retryCount = existing.retryCount,
-                                nextRetryAt = null,
-                                syncedToServer = false
-                            )
-                            db.smsLogDao().updateDeliveryStatus(
-                                id = jobId,
-                                deliveryStatus = SmsJobStatus.UNKNOWN.name,
-                                errorReason = "Delivery unconfirmed (result=$resultCode)",
-                                updatedAt = now
-                            )
-                            SmsDispatcher.broadcastStatusUpdate(
-                                context,
-                                jobId,
-                                SmsJobStatus.UNKNOWN.name,
-                                "Delivery unconfirmed (result=$resultCode)"
-                            )
-                        }
-                        repo.syncJobStatusIfRemote(jobId)
-                        repo.emitJobWebhookEvent(jobId)
-                    }
+                val aggregate = db.smsSegmentDao().recordResult(jobId, partIndex, delivered, success, reason, now)
+                    ?: return@launch // Duplicate callback, or no change to aggregate status.
+                val job = db.smsJobDao().getById(jobId) ?: return@launch
+                db.smsLogDao().updateDeliveryStatus(jobId, aggregate, job.errorMessage, now)
+                if (aggregate == SmsJobStatus.SENT.name && simSubId > 0) {
+                    db.simConfigDao().incrementSent(simSubId, now)
                 }
+                if (aggregate == SmsJobStatus.FAILED.name && simSubId > 0) {
+                    db.simConfigDao().incrementFailed(simSubId, now)
+                }
+                db.auditLogDao().insert(AuditLogEntity(
+                    category = "DELIVERY",
+                    severity = if (aggregate == SmsJobStatus.FAILED.name) AuditSeverity.ERROR.name else AuditSeverity.INFO.name,
+                    title = "Aggregate SMS outcome: $aggregate",
+                    detail = "Job ${jobId.take(8)}: $totalParts parts; ${reason ?: "callback recorded"}"
+                ))
+                SmsDispatcher.broadcastStatusUpdate(context, jobId, aggregate, reason ?: "All required parts confirmed")
+                app.container.repository.syncJobStatusIfRemote(jobId)
+                app.container.repository.emitJobWebhookEvent(jobId)
             } finally {
                 pendingResult.finish()
             }

@@ -127,13 +127,8 @@ fun AloReControlCenterSection(
     var selectedGatewayId by rememberSaveable { mutableStateOf("") }
     var promptText by rememberSaveable { mutableStateOf("") }
 
-    val primaryIp = localIps.firstOrNull() ?: "192.168.1.50"
-    val webUrl = "http://$primaryIp:$localPort/control-center"
-    val portalYaml = AloReEngine.generateHttpsPortalCompose(
-        companyDomain = domainInput,
-        gatewayLanIp = primaryIp,
-        gatewayPort = localPort
-    )
+    val webUrl = "http://127.0.0.1:$localPort/control-center"
+    val portalYaml = "Direct LAN reverse-proxy generation is disabled. Configure an authenticated secure tunnel to Android loopback before exposing this service."
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         // 1. Embedded Multi-Company Control Center Web App Card
@@ -164,7 +159,7 @@ fun AloReControlCenterSection(
                     )
                 }
                 Text(
-                    text = "Open in desktop/CRM browser via private LAN or https-portal TLS proxy. Authenticated by your x-api-key (zero public access).",
+                    text = "On-device browser only. For remote access, use a trusted tunnel terminating at Android loopback; never send the x-api-key over plain LAN HTTP.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

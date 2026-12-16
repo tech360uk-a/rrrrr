@@ -347,8 +347,7 @@ private fun PhoneHttpServerSection(
     var portInput by rememberSaveable(config.localServerPort) { mutableStateOf(config.localServerPort.toString()) }
     var snippetTab by rememberSaveable { mutableIntStateOf(0) }
 
-    val primaryIp = state.localIpAddresses.firstOrNull() ?: "YOUR_PHONE_IP"
-    val baseEndpoint = "http://$primaryIp:${config.localServerPort}"
+    val baseEndpoint = "http://127.0.0.1:${config.localServerPort}"
     val keyPlaceholder = state.revealedLocalApiKey ?: "<YOUR_X_API_KEY>"
 
     val curlSnippet = """
@@ -434,19 +433,11 @@ private fun PhoneHttpServerSection(
                     }
                 }
 
-                if (state.localIpAddresses.isNotEmpty()) {
-                    Text(
-                        text = "Phone URLs: ${state.localIpAddresses.joinToString { "http://$it:${config.localServerPort}" }}",
-                        style = MonoLabelStyle,
-                        color = CyanElectric
-                    )
-                } else {
-                    Text(
-                        text = "Connect to Wi-Fi, Hotspot, or Tailscale/VPN to expose LAN IP.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text(
+                    text = "Loopback only: $baseEndpoint. Remote access requires an authenticated secure tunnel terminating on this device; do not use the phone LAN IP.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 
