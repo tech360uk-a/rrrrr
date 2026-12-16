@@ -30,8 +30,7 @@ data class ZeroCostOtpDispatchResult(
     val senderAddress: String,
     val deliveryNote: String,
     val fallbackTrail: List<String>,
-    val expiresAt: Long,
-    val debugPreviewCode: String // Displayed strictly in private operator test UI; never returned in production external responses unless internal test
+    val expiresAt: Long
 )
 
 data class OtpVerifyResult(
@@ -232,8 +231,7 @@ class ZeroCostOtpRouter(
                                 senderAddress = wa.addressOrPhone,
                                 deliveryNote = note,
                                 fallbackTrail = trail + "WhatsApp delivered via ${wa.addressOrPhone} ($0 fee)",
-                                expiresAt = expiresAt,
-                                debugPreviewCode = otpCode
+                                expiresAt = expiresAt
                             )
                         )
                     } else {
@@ -290,8 +288,7 @@ class ZeroCostOtpRouter(
                             senderAddress = senderLabel,
                             deliveryNote = note,
                             fallbackTrail = trail + "Android SIM submitted ($senderLabel, $0 gateway fee)",
-                            expiresAt = expiresAt,
-                            debugPreviewCode = otpCode
+                            expiresAt = expiresAt
                         )
                     )
                 } else {
@@ -337,8 +334,7 @@ class ZeroCostOtpRouter(
                                 senderAddress = smtp.addressOrPhone,
                                 deliveryNote = note,
                                 fallbackTrail = trail + "Email delivered via ${smtp.addressOrPhone} ($0 fee)",
-                                expiresAt = expiresAt,
-                                debugPreviewCode = otpCode
+                                expiresAt = expiresAt
                             )
                         )
                     } else {

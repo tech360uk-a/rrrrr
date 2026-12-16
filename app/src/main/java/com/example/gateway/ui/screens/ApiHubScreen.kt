@@ -96,7 +96,7 @@ fun ApiHubScreen(
     onToggleSenderChannel: (id: String, active: Boolean) -> Unit,
     onDeleteSenderChannel: (id: String) -> Unit,
     onDispatchFreeOtp: (companyCode: String, phone: String, email: String, preferWhatsApp: Boolean) -> Unit,
-    onVerifyFreeOtp: (recipient: String, code: String) -> Unit,
+    onVerifyFreeOtp: (companyCode: String, recipient: String, code: String) -> Unit,
     onToggleLocalServer: (enabled: Boolean, port: Int) -> Unit,
     onRotateLocalApiKey: () -> Unit,
     onToggleRevealLocalKey: () -> Unit,

@@ -1011,8 +1011,8 @@ class GatewayRepository(
         )
     }
 
-    suspend fun verifyStudentOtp(recipient: String, code: String): OperationOutcome<OtpVerifyResult> {
-        val res = zeroCostOtpRouter.verifyOtp(recipient, code)
+    suspend fun verifyStudentOtp(companyCode: String, recipient: String, code: String): OperationOutcome<OtpVerifyResult> {
+        val res = zeroCostOtpRouter.verifyOtp(recipient, code, companyCode)
         return if (res.verified) {
             OperationOutcome.Success(res, res.message)
         } else {
