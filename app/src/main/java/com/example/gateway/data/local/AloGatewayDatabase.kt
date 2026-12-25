@@ -337,7 +337,7 @@ abstract class AloGatewayDatabase : RoomDatabase() {
             }
         }
 
-        private val MIGRATION_7_8 = object : Migration(7, 8) {
+        internal val MIGRATION_7_8 = object : Migration(7, 8) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("""CREATE TABLE IF NOT EXISTS sms_segments (
                     jobId TEXT NOT NULL, partIndex INTEGER NOT NULL, totalParts INTEGER NOT NULL,

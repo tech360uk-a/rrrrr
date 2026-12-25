@@ -67,8 +67,20 @@ class SmsDispatcher(
         }
     }
 
-    private suspend fun dispatchLocked(job: SmsJobEntity): SmsJobStatus {
+    private suspend fun dispatchLocked(requestedJob: SmsJobEntity): SmsJobStatus {
         val now = System.currentTimeMillis()
+        // UI actions and remote callers may hold stale snapshots. Never overwrite an already
+        // claimed or ambiguous outcome with a preflight failure (or manufacture a PENDING log).
+        val job = smsJobDao.getById(requestedJob.id) ?: return SmsJobStatus.UNKNOWN
+        val eligible = when (job.status) {
+            SmsJobStatus.QUEUED.name, SmsJobStatus.ACCEPTED.name ->
+                job.scheduledAt == null || job.scheduledAt <= now
+            SmsJobStatus.RATE_LIMITED.name -> job.nextRetryAt != null && job.nextRetryAt <= now
+            SmsJobStatus.FAILED.name -> job.submittedAt == null && job.retryCount < job.maxRetries &&
+                (job.nextRetryAt == null || job.nextRetryAt <= now)
+            else -> false
+        }
+        if (!eligible) return SmsJobStatus.UNKNOWN
         smsLogDao?.insertLog(
             SmsLogEntity(
                 id = job.id,

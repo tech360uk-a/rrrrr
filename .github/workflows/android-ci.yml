@@ -26,6 +26,12 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
+      - name: Create ephemeral CI debug signing key
+        run: |
+          keytool -genkeypair -keystore debug.keystore -storepass android -alias androiddebugkey \
+            -keypass android -keyalg RSA -keysize 2048 -validity 365 \
+            -dname 'CN=Android Debug,O=ALO Gateway,C=US' -noprompt
+
       - name: Run unit and Robolectric tests
         run: |
           set +e
@@ -52,7 +58,18 @@ jobs:
           if-no-files-found: ignore
 
       - name: Assemble debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon
+        run: |
+          set +e
+          ./gradlew :app:assembleDebug --no-daemon 2>&1 | tee android-assemble.log
+          result=${PIPESTATUS[0]}
+          set -e
+          if [ "$result" -ne 0 ]; then
+            printf '### Android assemble failure (last 120 lines)\n```\n' >> "$GITHUB_STEP_SUMMARY"
+            tail -n 120 android-assemble.log >> "$GITHUB_STEP_SUMMARY"
+            printf '\n```\n' >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=Android assemble failure::$(tail -n 70 android-assemble.log | tr '\n' ' ' | cut -c 1-3800)"
+          fi
+          exit "$result"
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4

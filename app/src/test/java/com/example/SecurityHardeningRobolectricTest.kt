@@ -1,6 +1,7 @@
 package com.example
 
 import android.app.Application
+import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.gateway.data.local.AloGatewayDatabase
@@ -102,6 +103,30 @@ class SecurityHardeningRobolectricTest {
         }
     }
 
+    @Test fun `Room migrates a populated version 7 database to version 8 without losing jobs`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val name = "security-migration-v7-${System.nanoTime()}"
+        val path = context.getDatabasePath(name)
+        try {
+            Room.databaseBuilder(context, AloGatewayDatabase::class.java, name).build().use { old ->
+                assertTrue(old.smsJobDao().insertIfAbsent(job("migration-seed", "migration-scope")) != -1L)
+            }
+            // Simulate a real v7 file: the v8 schema adds only the sms_segments table.
+            SQLiteDatabase.openDatabase(path.absolutePath, null, SQLiteDatabase.OPEN_READWRITE).use { raw ->
+                raw.execSQL("DROP TABLE sms_segments")
+                raw.version = 7
+            }
+            Room.databaseBuilder(context, AloGatewayDatabase::class.java, name)
+                .addMigrations(AloGatewayDatabase.MIGRATION_7_8).build().use { upgraded ->
+                    assertEquals("migration-seed", upgraded.smsJobDao().getById("migration-seed")?.id)
+                    upgraded.smsSegmentDao().insert(listOf(SmsSegmentEntity("migration-seed", 0, 1, null, 42L)))
+                    assertEquals(1, upgraded.smsSegmentDao().getForJob("migration-seed").size)
+                }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
     @Test fun `concurrent idempotency insert and dispatch claim are atomic and scoped`() = runTest {
         val dao = db.smsJobDao()
         val inserted = (1..12).map { i -> async(Dispatchers.IO) { dao.insertIfAbsent(job("job-$i")) } }.awaitAll()
@@ -133,6 +158,20 @@ class SecurityHardeningRobolectricTest {
         dao.insertIfAbsent(job("pre-radio", "scope:pre-radio").copy(status = SmsJobStatus.FAILED.name, maxRetries = 5))
         assertEquals(1, dao.requeueJobForManualRetry("pre-radio", 6))
         assertEquals(SmsJobStatus.QUEUED.name, dao.getById("pre-radio")?.status)
+    }
+
+    @Test fun `stale UI dispatch cannot change an uncertain outcome or create a pending log`() = runTest {
+        val now = System.currentTimeMillis()
+        val uncertain = job("ambiguous", "scope:ambiguous").copy(
+            status = SmsJobStatus.UNKNOWN.name, submittedAt = now, retryCount = 3)
+        db.smsJobDao().insertIfAbsent(uncertain)
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val dispatcher = SmsDispatcher(context, db.smsJobDao(), db.simConfigDao(), db.auditLogDao(),
+            GatewayPreferencesStore(context, KeystoreCryptoManager { SecretKeySpec(ByteArray(32) { 9 }, "AES") }),
+            db.smsLogDao(), db.smsSegmentDao())
+        assertEquals(SmsJobStatus.UNKNOWN, dispatcher.dispatchJob(uncertain.copy(status = SmsJobStatus.QUEUED.name)))
+        assertEquals(SmsJobStatus.UNKNOWN.name, db.smsJobDao().getById(uncertain.id)?.status)
+        assertNull(db.smsLogDao().getById(uncertain.id))
     }
 
     @Test fun `deferred jobs cannot be claimed early and become due at retry time`() = runTest {
