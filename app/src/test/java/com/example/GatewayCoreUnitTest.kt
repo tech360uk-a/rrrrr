@@ -14,6 +14,7 @@ import com.example.gateway.calling.domain.SlaStage
 import com.example.gateway.calling.domain.StudentCallContext
 import com.example.gateway.calling.domain.TurnIceServerConfig
 import com.example.gateway.data.local.SenderChannelEntity
+import com.example.gateway.data.local.SmsJobEntity
 import com.example.gateway.data.local.SmsJobStatus
 import com.example.gateway.data.local.SmsLogEntity
 import com.example.gateway.otp.EmailSyntaxVerifier
@@ -31,6 +32,7 @@ import com.example.gateway.sms.SMSBroadcastReceiver
 import com.example.gateway.sms.SmsAccessCheckResult
 import com.example.gateway.sms.SmsSegmentCalculator
 import com.example.gateway.telemetry.SimInfoManager
+import com.example.gateway.ui.screens.buildDeliveryReportItems
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -530,5 +532,79 @@ class GatewayCoreUnitTest {
         // Bottom-left and top-right finder corners
         assertTrue(qr.get(qr.size - 1, 0))
         assertTrue(qr.get(0, qr.size - 1))
+    }
+
+    @Test
+    fun `batch recipient parser deduplicates numbers and delivery report builder merges job and log lifecycles`() {
+        val batch = SmsSegmentCalculator.parseRecipientBatch(
+            "+880 1711-000101, +8801811000202\n+8801711000101; bad_number"
+        )
+        assertEquals(listOf("+8801711000101", "+8801811000202"), batch.validRecipients)
+        assertEquals(listOf("bad_number"), batch.invalidTokens)
+        assertEquals(1, batch.duplicateCount)
+
+        val jobs = listOf(
+            SmsJobEntity(
+                id = "job-delivered",
+                remoteJobId = null,
+                idempotencyKey = "k1",
+                recipient = "+8801711000101",
+                body = "OTP 112233",
+                simSubscriptionId = 2,
+                simSlotIndex = 0,
+                segmentCount = 1,
+                isUnicode = false,
+                status = SmsJobStatus.DELIVERED.name,
+                acceptedAt = 1_000L,
+                submittedAt = 1_100L,
+                sentAt = 1_200L,
+                deliveredAt = 2_000L
+            ),
+            SmsJobEntity(
+                id = "job-failed",
+                remoteJobId = null,
+                idempotencyKey = "k2",
+                recipient = "+8801811000202",
+                body = "Callback notice",
+                simSubscriptionId = 3,
+                simSlotIndex = 1,
+                segmentCount = 1,
+                isUnicode = false,
+                status = SmsJobStatus.FAILED.name,
+                errorCode = "NO_SERVICE",
+                errorMessage = "SIM offline",
+                acceptedAt = 3_000L
+            )
+        )
+        val logs = listOf(
+            SmsLogEntity(
+                id = "log-sent-only",
+                messageBody = "Sent via offline log",
+                timestamp = 4_000L,
+                recipient = "+8801911000303",
+                deliveryStatus = "SENT",
+                direction = "OUTBOUND",
+                updatedAt = 4_500L
+            ),
+            SmsLogEntity(
+                id = "inbound-ignored",
+                messageBody = "Incoming reply",
+                timestamp = 5_000L,
+                recipient = "+8801711000999",
+                deliveryStatus = "RECEIVED",
+                direction = "INBOUND",
+                updatedAt = 5_000L
+            )
+        )
+
+        val reports = buildDeliveryReportItems(jobs, logs)
+        assertEquals(3, reports.size)
+        assertEquals("log-sent-only", reports[0].id)
+        assertEquals(SmsJobStatus.SENT, reports[0].status)
+        assertEquals("job-failed", reports[1].id)
+        assertTrue(reports[1].canRetry)
+        assertEquals("job-delivered", reports[2].id)
+        assertFalse(reports[2].canRetry)
+        assertEquals(2_000L, reports[2].deliveredAt)
     }
 }

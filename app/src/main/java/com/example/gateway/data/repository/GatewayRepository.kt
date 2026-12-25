@@ -521,11 +521,219 @@ class GatewayRepository(
         )
         val isRunning = prefsStore.configFlow.first().isGatewayRunning
         val msg = if (isRunning) {
-            "Task queued in local DB; background service is dispatching it now."
+            "Task saved in local DB; background service is dispatching it now."
         } else {
             "Task saved as QUEUED in local DB. Start Gateway Service to watch and dispatch automatically."
         }
         return OperationOutcome.Success(job, msg)
+    }
+
+    suspend fun enqueueBatchSmsTasks(
+        recipientsRaw: String,
+        body: String,
+        simSubscriptionId: Int?,
+        priority: Int = 5,
+        dispatchImmediately: Boolean = true
+    ): OperationOutcome<List<SmsJobEntity>> {
+        val parsed = SmsSegmentCalculator.parseRecipientBatch(recipientsRaw)
+        if (parsed.validRecipients.isEmpty()) {
+            val detail = if (parsed.invalidTokens.isNotEmpty()) {
+                "No valid E.164 numbers found (${parsed.invalidTokens.size} invalid)."
+            } else {
+                "Enter at least one valid phone number (e.g., +8801711000000)."
+            }
+            return OperationOutcome.Failure(detail)
+        }
+        if (body.isBlank()) {
+            return OperationOutcome.Failure("Message body cannot be empty.")
+        }
+        val segmentInfo = SmsSegmentCalculator.analyze(body)
+        val batchId = "batch-${UUID.randomUUID().toString().take(8)}"
+        val now = System.currentTimeMillis()
+        val created = parsed.validRecipients.mapIndexed { idx, recipient ->
+            val jobId = "con-${UUID.randomUUID().toString().take(12)}"
+            SmsJobEntity(
+                id = jobId,
+                remoteJobId = null,
+                idempotencyKey = "console:$batchId:$idx:$jobId",
+                recipient = recipient,
+                body = body,
+                simSubscriptionId = simSubscriptionId,
+                simSlotIndex = null,
+                segmentCount = segmentInfo.segmentCount.coerceAtLeast(1),
+                isUnicode = segmentInfo.isUnicode,
+                priority = priority.coerceIn(1, 10),
+                status = SmsJobStatus.QUEUED.name,
+                acceptedAt = now + idx,
+                direction = "CONSOLE_BATCH",
+                campaignId = batchId
+            )
+        }
+        for (job in created) {
+            database.smsJobDao().upsert(job)
+            database.smsLogDao().insertLog(
+                SmsLogEntity(
+                    id = job.id,
+                    messageBody = job.body,
+                    timestamp = job.acceptedAt,
+                    recipient = job.recipient,
+                    deliveryStatus = "PENDING",
+                    direction = "OUTBOUND",
+                    simSubscriptionId = job.simSubscriptionId,
+                    updatedAt = now
+                )
+            )
+        }
+        logAudit(
+            category = "DISPATCH",
+            severity = AuditSeverity.INFO,
+            title = "Batch queued (${created.size} recipient(s))",
+            detail = "Campaign $batchId • priority=$priority • SIM=${simSubscriptionId ?: "AUTO"}" +
+                if (parsed.invalidTokens.isNotEmpty()) " • ${parsed.invalidTokens.size} invalid skipped" else ""
+        )
+
+        var dispatchedCount = 0
+        if (dispatchImmediately) {
+            dispatchedCount = dispatchPendingFromDatabaseLocked()
+        }
+        val skippedNote = if (parsed.invalidTokens.isNotEmpty()) {
+            " (${parsed.invalidTokens.size} invalid skipped)"
+        } else {
+            ""
+        }
+        val summary = if (dispatchImmediately) {
+            "Submitted $dispatchedCount / ${created.size} message(s) to SIM modem$skippedNote."
+        } else {
+            "Queued ${created.size} message(s) in batch queue$skippedNote."
+        }
+        return OperationOutcome.Success(created, summary)
+    }
+
+    suspend fun retrySmsJob(jobOrLogId: String): OperationOutcome<SmsJobEntity> {
+        val now = System.currentTimeMillis()
+        val existingJob = database.smsJobDao().getById(jobOrLogId)
+        val targetJob = if (existingJob != null) {
+            val newMax = maxOf(existingJob.maxRetries, existingJob.retryCount + 1)
+            database.smsJobDao().requeueJobForManualRetry(existingJob.id, newMax)
+            database.smsLogDao().updateDeliveryStatus(
+                id = existingJob.id,
+                deliveryStatus = "PENDING",
+                errorReason = null,
+                updatedAt = now
+            )
+            database.smsJobDao().getById(existingJob.id) ?: existingJob.copy(
+                status = SmsJobStatus.QUEUED.name,
+                errorCode = null,
+                errorMessage = null,
+                nextRetryAt = null,
+                maxRetries = newMax
+            )
+        } else {
+            val offlineLog = database.smsLogDao().getById(jobOrLogId)
+                ?: return OperationOutcome.Failure("Message record not found.")
+            if (offlineLog.direction == "INBOUND") {
+                return OperationOutcome.Failure("Inbound messages cannot be retried as outbound SMS.")
+            }
+            val seg = SmsSegmentCalculator.analyze(offlineLog.messageBody)
+            val created = SmsJobEntity(
+                id = "retry-${UUID.randomUUID().toString().take(12)}",
+                remoteJobId = null,
+                idempotencyKey = "retry:${offlineLog.id}:$now",
+                recipient = offlineLog.recipient,
+                body = offlineLog.messageBody,
+                simSubscriptionId = offlineLog.simSubscriptionId,
+                simSlotIndex = null,
+                segmentCount = seg.segmentCount.coerceAtLeast(1),
+                isUnicode = seg.isUnicode,
+                priority = 1,
+                status = SmsJobStatus.QUEUED.name,
+                direction = "RETRY"
+            )
+            database.smsJobDao().upsert(created)
+            database.smsLogDao().updateDeliveryStatus(
+                id = offlineLog.id,
+                deliveryStatus = "PENDING",
+                errorReason = "Retrying as ${created.id}",
+                updatedAt = now
+            )
+            created
+        }
+
+        logAudit(
+            category = "RETRY",
+            severity = AuditSeverity.INFO,
+            title = "Manual retry triggered",
+            detail = "Re-queued ${targetJob.id.take(10)} for ${targetJob.recipient}."
+        )
+        val resultStatus = dispatchMutex.withLock { smsDispatcher.dispatchJob(targetJob) }
+        val updated = database.smsJobDao().getById(targetJob.id) ?: targetJob
+        syncJobStatusIfRemote(updated.id)
+        return if (resultStatus == SmsJobStatus.SUBMITTED) {
+            OperationOutcome.Success(updated, "Retry submitted to carrier modem for ${updated.recipient}.")
+        } else {
+            OperationOutcome.Failure(updated.errorMessage ?: "Retry queued/status: ${resultStatus.displayLabel}")
+        }
+    }
+
+    suspend fun retryAllFailedJobs(): OperationOutcome<Int> {
+        val failed = database.smsJobDao().getAllFailedOrUnknownJobs()
+        if (failed.isEmpty()) {
+            return OperationOutcome.Failure("No failed or unconfirmed messages to retry.")
+        }
+        val now = System.currentTimeMillis()
+        for (job in failed) {
+            val newMax = maxOf(job.maxRetries, job.retryCount + 1)
+            database.smsJobDao().requeueJobForManualRetry(job.id, newMax)
+            database.smsLogDao().updateDeliveryStatus(
+                id = job.id,
+                deliveryStatus = "PENDING",
+                errorReason = null,
+                updatedAt = now
+            )
+        }
+        val dispatched = dispatchPendingFromDatabaseLocked()
+        logAudit(
+            category = "RETRY",
+            severity = AuditSeverity.INFO,
+            title = "Batch retry triggered",
+            detail = "Re-queued ${failed.size} failed job(s); submitted $dispatched to SIM."
+        )
+        return OperationOutcome.Success(dispatched, "Retried ${failed.size} failed message(s); submitted $dispatched.")
+    }
+
+    suspend fun dispatchQueuedJobNow(jobId: String): OperationOutcome<SmsJobEntity> {
+        val job = database.smsJobDao().getById(jobId)
+            ?: return OperationOutcome.Failure("Queued job not found.")
+        val status = dispatchMutex.withLock { smsDispatcher.dispatchJob(job) }
+        val updated = database.smsJobDao().getById(jobId) ?: job
+        syncJobStatusIfRemote(jobId)
+        return if (status == SmsJobStatus.SUBMITTED) {
+            OperationOutcome.Success(updated, "Dispatched ${updated.recipient} to SIM modem.")
+        } else {
+            OperationOutcome.Failure(updated.errorMessage ?: "Job status: ${status.displayLabel}")
+        }
+    }
+
+    suspend fun prioritizeQueuedJob(jobId: String): OperationOutcome<Unit> {
+        database.smsJobDao().updatePriority(jobId, 1)
+        return OperationOutcome.Success(Unit, "Job moved to High Priority.")
+    }
+
+    suspend fun cancelQueuedJob(jobId: String): OperationOutcome<Unit> {
+        database.smsJobDao().deleteById(jobId)
+        database.smsLogDao().updateDeliveryStatus(
+            id = jobId,
+            deliveryStatus = "CANCELLED",
+            errorReason = "Cancelled by operator before dispatch"
+        )
+        logAudit("QUEUE", AuditSeverity.INFO, "Queued SMS cancelled", "Removed job ${jobId.take(10)} from queue.")
+        return OperationOutcome.Success(Unit, "Removed job from pending queue.")
+    }
+
+    suspend fun clearPendingBatchQueue(): OperationOutcome<Int> {
+        val removed = database.smsJobDao().clearPendingQueuedJobs()
+        logAudit("QUEUE", AuditSeverity.WARN, "Pending queue cleared", "Removed $removed pending SMS job(s).")
+        return OperationOutcome.Success(removed, "Cleared $removed pending queued item(s).")
     }
 
     suspend fun enqueueLocalTestSms(
