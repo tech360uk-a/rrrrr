@@ -31,6 +31,7 @@ data class AvailableCounselorsResponse(
     val counselors: List<CounselorSummaryDto> = emptyList(),
     val estimatedWaitSeconds: Int = 0,
     val urgentHotline: String? = null,
+    val mainWhatsApp: String? = null,
     val message: String? = null
 )
 

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Autorenew
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.EnhancedEncryption
@@ -74,6 +75,7 @@ fun SecurityScreen(
     ) -> Unit,
     onOpenEnrollment: () -> Unit = {},
     onOpenApiKeys: () -> Unit = {},
+    onOpenBackendEndpoint: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val config = state.config
@@ -299,6 +301,17 @@ fun SecurityScreen(
                         Icon(Icons.Default.Key, contentDescription = null, tint = CyanElectric)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Manage API Keys & Auth Tokens")
+                    }
+                    OutlinedButton(
+                        onClick = onOpenBackendEndpoint,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("security_open_backend_endpoint_button")
+                    ) {
+                        Icon(Icons.Default.CloudSync, contentDescription = null, tint = CyanElectric)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Configure Backend API Endpoint")
                     }
                 }
             }

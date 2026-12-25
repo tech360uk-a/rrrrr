@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.QrCode2
@@ -54,10 +55,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.gateway.security.ClusterProvisioningPayload
 import com.example.gateway.security.EnrollmentStatus
+import com.example.gateway.security.PairingProtocolMode
 import com.example.gateway.security.QrParseResult
 import com.example.gateway.security.QrProvisioningManager
 import com.example.gateway.ui.GatewayUiState
 import com.example.gateway.ui.components.QrCodeProvisioningCard
+import com.example.gateway.ui.components.QrCodeScannerDialog
 import com.example.gateway.ui.components.SectionTitle
 import com.example.gateway.ui.components.StatusPill
 import com.example.ui.theme.AmberTelemetry
@@ -76,6 +79,8 @@ fun EnrollmentScreen(
     onRegisterNode: (url: String, name: String, orgId: String, regenerateDeviceId: Boolean) -> Unit,
     onToggleRevealNodeCredentials: () -> Unit,
     onClearPendingPayload: () -> Unit,
+    onClaimPlatformPairing: (token: String, url: String, name: String) -> Unit = onEnrollDevice,
+    onOpenBackendEndpoint: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
@@ -93,6 +98,8 @@ fun EnrollmentScreen(
     var parsedFingerprint by rememberSaveable { mutableStateOf("") }
     var parseError by rememberSaveable { mutableStateOf<String?>(null) }
     var hasDecodedPreview by rememberSaveable { mutableStateOf(false) }
+    var parsedModeName by rememberSaveable { mutableStateOf(PairingProtocolMode.PLATFORM_PAIRING.name) }
+    var showQrScanner by rememberSaveable { mutableStateOf(false) }
 
     var manualClusterUrl by rememberSaveable(config.serverBaseUrl) { mutableStateOf(config.serverBaseUrl) }
     var manualToken by rememberSaveable { mutableStateOf("") }
@@ -111,6 +118,7 @@ fun EnrollmentScreen(
         parsedOrg = incoming.organizationId
         if (incoming.deviceName.isNotBlank()) parsedDeviceName = incoming.deviceName
         parsedFingerprint = incoming.clusterFingerprint.orEmpty()
+        parsedModeName = incoming.pairingMode.name
         hasDecodedPreview = true
         parseError = null
         rawQrInput = "alo://enroll?cluster=${incoming.clusterUrl}&org=${incoming.organizationId}&token=${incoming.enrollmentToken}"
@@ -137,6 +145,7 @@ fun EnrollmentScreen(
                 parsedOrg = p.organizationId
                 if (p.deviceName.isNotBlank()) parsedDeviceName = p.deviceName
                 parsedFingerprint = p.clusterFingerprint.orEmpty()
+                parsedModeName = p.pairingMode.name
                 hasDecodedPreview = true
                 parseError = null
             }
@@ -145,6 +154,23 @@ fun EnrollmentScreen(
                 parseError = result.reason
             }
         }
+    }
+
+    if (showQrScanner) {
+        QrCodeScannerDialog(
+            onQrDecoded = { raw ->
+                showQrScanner = false
+                mode = 0
+                rawQrInput = raw
+                applyParsedResult(
+                    QrProvisioningManager.parseClusterProvisioningPayload(
+                        rawInput = raw,
+                        defaultClusterUrl = config.serverBaseUrl
+                    )
+                )
+            },
+            onDismiss = { showQrScanner = false }
+        )
     }
 
     LazyColumn(
@@ -300,18 +326,40 @@ fun EnrollmentScreen(
                     when (mode) {
                         0 -> {
                             Text(
-                                text = "Scan an alo://enroll QR code from the ALO Labs Admin console using your device camera, or paste the QR URI / JSON provisioning bundle below.",
+                                text = "Scan the pairing QR code from your cloud backend dashboard, or paste an alo://enroll URI / JSON bundle below.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            Button(
+                                onClick = { showQrScanner = true },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(52.dp)
+                                    .testTag("open_qr_scanner_button")
+                            ) {
+                                Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Scan QR Code with Camera")
+                            }
+                            OutlinedButton(
+                                onClick = onOpenBackendEndpoint,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("enrollment_open_endpoint_button")
+                            ) {
+                                Icon(Icons.Default.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp), tint = CyanElectric)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Backend API: ${config.serverBaseUrl}")
+                            }
                             OutlinedTextField(
                                 value = rawQrInput,
                                 onValueChange = {
                                     rawQrInput = it
                                     parseError = null
                                 },
-                                label = { Text("Cluster QR Payload (alo://enroll?... or JSON)") },
-                                placeholder = { Text("alo://enroll?cluster=https://alolabs.net&token=...") },
+                                label = { Text("QR Pairing Payload (alo://enroll?... or JSON)") },
+                                placeholder = { Text("alo://enroll?token=alo_pair_... or cluster URI") },
                                 minLines = 2,
                                 maxLines = 4,
                                 modifier = Modifier
@@ -327,7 +375,12 @@ fun EnrollmentScreen(
                                         val clipText = clipboard.getText()?.text.orEmpty()
                                         if (clipText.isNotBlank()) {
                                             rawQrInput = clipText
-                                            applyParsedResult(QrProvisioningManager.parseClusterProvisioningPayload(clipText))
+                                            applyParsedResult(
+                                                QrProvisioningManager.parseClusterProvisioningPayload(
+                                                    rawInput = clipText,
+                                                    defaultClusterUrl = config.serverBaseUrl
+                                                )
+                                            )
                                         } else {
                                             parseError = "Clipboard is empty."
                                         }
@@ -343,7 +396,12 @@ fun EnrollmentScreen(
                                 }
                                 Button(
                                     onClick = {
-                                        applyParsedResult(QrProvisioningManager.parseClusterProvisioningPayload(rawQrInput))
+                                        applyParsedResult(
+                                            QrProvisioningManager.parseClusterProvisioningPayload(
+                                                rawInput = rawQrInput,
+                                                defaultClusterUrl = config.serverBaseUrl
+                                            )
+                                        )
                                     },
                                     enabled = rawQrInput.isNotBlank(),
                                     modifier = Modifier
@@ -375,6 +433,8 @@ fun EnrollmentScreen(
                             }
 
                             if (hasDecodedPreview) {
+                                val parsedMode = runCatching { PairingProtocolMode.valueOf(parsedModeName) }
+                                    .getOrDefault(PairingProtocolMode.CLUSTER_ENROLL)
                                 Surface(
                                     shape = MaterialTheme.shapes.small,
                                     color = EmeraldSignal.copy(alpha = 0.08f),
@@ -386,17 +446,36 @@ fun EnrollmentScreen(
                                             .padding(12.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Text(
-                                            text = "Decoded Cluster Provisioning Contract",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = EmeraldSignal
-                                        )
-                                        Text("Cluster: $parsedCluster", style = MonoBodyStyle, color = CyanElectric)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Verified Pairing Contract",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = EmeraldSignal
+                                            )
+                                            StatusPill(
+                                                label = if (parsedMode == PairingProtocolMode.PLATFORM_PAIRING) "PLATFORM QR" else "CLUSTER QR",
+                                                toneColor = CyanElectric
+                                            )
+                                        }
+                                        Text("Protocol: ${parsedMode.label}", style = MonoLabelStyle, color = CyanElectric)
                                         Text("Org / Branch: $parsedOrg", style = MonoLabelStyle)
                                         Text("Token: ${parsedToken.take(10)}••••", style = MonoLabelStyle)
                                         if (parsedFingerprint.isNotBlank()) {
                                             Text("Cert/Key FP: $parsedFingerprint", style = MonoLabelStyle)
                                         }
+                                        OutlinedTextField(
+                                            value = parsedCluster,
+                                            onValueChange = { parsedCluster = it },
+                                            label = { Text("Target Backend HTTPS URL") },
+                                            singleLine = true,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("decoded_backend_url_input")
+                                        )
                                         OutlinedTextField(
                                             value = parsedDeviceName,
                                             onValueChange = { parsedDeviceName = it },
@@ -404,17 +483,39 @@ fun EnrollmentScreen(
                                             singleLine = true,
                                             modifier = Modifier.fillMaxWidth()
                                         )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            FilterChip(
+                                                selected = parsedMode == PairingProtocolMode.PLATFORM_PAIRING,
+                                                onClick = { parsedModeName = PairingProtocolMode.PLATFORM_PAIRING.name },
+                                                label = { Text("Platform Claim") }
+                                            )
+                                            FilterChip(
+                                                selected = parsedMode == PairingProtocolMode.CLUSTER_ENROLL,
+                                                onClick = { parsedModeName = PairingProtocolMode.CLUSTER_ENROLL.name },
+                                                label = { Text("Cluster Enroll") }
+                                            )
+                                        }
                                         Button(
                                             onClick = {
-                                                onEnrollDevice(parsedToken, parsedCluster, parsedDeviceName)
+                                                if (parsedMode == PairingProtocolMode.PLATFORM_PAIRING) {
+                                                    onClaimPlatformPairing(parsedToken, parsedCluster, parsedDeviceName)
+                                                } else {
+                                                    onEnrollDevice(parsedToken, parsedCluster, parsedDeviceName)
+                                                }
                                             },
-                                            enabled = !state.isBusy,
+                                            enabled = !state.isBusy && parsedCluster.isNotBlank() && parsedToken.isNotBlank(),
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .height(48.dp)
                                                 .testTag("complete_qr_enrollment_button")
                                         ) {
-                                            Text("Bind Node to ALO Cluster")
+                                            Text(
+                                                if (parsedMode == PairingProtocolMode.PLATFORM_PAIRING) {
+                                                    "Pair Device with Cloud Backend"
+                                                } else {
+                                                    "Bind Node to ALO Cluster"
+                                                }
+                                            )
                                         }
                                     }
                                 }

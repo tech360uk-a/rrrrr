@@ -234,8 +234,14 @@ class CallingRepository(
                     )
                 }
                 _counselors.value = mapped
-                val validatedHotline = AloCallingEngine.validateUrgentHotlineE164(body.urgentHotline)
-                _governancePolicy.update { it.copy(urgentHotlineE164 = validatedHotline) }
+                val validatedHotline = AloCallingEngine.validateServerPhoneE164(body.urgentHotline)
+                val validatedMainWhatsApp = AloCallingEngine.validateServerPhoneE164(body.mainWhatsApp)
+                _governancePolicy.update {
+                    it.copy(
+                        urgentHotlineE164 = validatedHotline,
+                        mainWhatsAppE164 = validatedMainWhatsApp
+                    )
+                }
                 OperationOutcome.Success(mapped, "Loaded ${mapped.size} live counselor(s) from server.")
             } else {
                 OperationOutcome.Failure(body?.message ?: "Backend returned HTTP ${res.code()} for /api/calls/counselors/availability", res.code())

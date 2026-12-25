@@ -7,13 +7,19 @@ import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
 
+enum class PairingProtocolMode(val label: String) {
+    CLUSTER_ENROLL("ALO Cluster (/devices/enroll)"),
+    PLATFORM_PAIRING("Independent Platform (/api/v1/pairing-sessions/claim)")
+}
+
 data class ClusterProvisioningPayload(
     val clusterUrl: String,
     val enrollmentToken: String,
     val organizationId: String = "ALO_CRM",
     val deviceName: String = "",
     val clusterFingerprint: String? = null,
-    val sourceFormat: String = "URI"
+    val sourceFormat: String = "URI",
+    val pairingMode: PairingProtocolMode = PairingProtocolMode.CLUSTER_ENROLL
 )
 
 sealed class QrParseResult {
@@ -35,6 +41,7 @@ data class QrMatrix(
 /**
  * Parses ALO Labs cluster provisioning QR codes / deep links (`alo://enroll?...`, JSON, or Base64 JSON)
  * and builds node pairing QR URIs (`alo://node?...`).
+ * Supports independent platform QR URIs (`alo://enroll?token=alo_pair_...`) by falling back to the active backend URL.
  */
 object QrProvisioningManager {
 
@@ -42,29 +49,34 @@ object QrProvisioningManager {
         Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
     )
 
-    fun parseClusterProvisioningPayload(rawInput: String): QrParseResult {
+    fun parseClusterProvisioningPayload(
+        rawInput: String,
+        defaultClusterUrl: String? = null
+    ): QrParseResult {
         val trimmed = rawInput.trim()
         if (trimmed.isBlank()) {
             return QrParseResult.Error("Provisioning payload is empty.")
         }
 
         if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
-            return parseJsonPayload(trimmed, sourceFormat = "JSON")
+            return parseJsonPayload(trimmed, sourceFormat = "JSON", defaultClusterUrl = defaultClusterUrl)
         }
 
         if (trimmed.startsWith("alo://", ignoreCase = true) ||
             trimmed.startsWith("https://", ignoreCase = true)
         ) {
-            return parseUriPayload(trimmed)
+            return parseUriPayload(trimmed, defaultClusterUrl = defaultClusterUrl)
         }
 
         // Try URL-safe or standard Base64-encoded JSON / URI
         val decoded = decodeBase64Utf8(trimmed)
 
         if (!decoded.isNullOrBlank()) {
-            if (decoded.startsWith("{")) return parseJsonPayload(decoded, sourceFormat = "BASE64_JSON")
+            if (decoded.startsWith("{")) {
+                return parseJsonPayload(decoded, sourceFormat = "BASE64_JSON", defaultClusterUrl = defaultClusterUrl)
+            }
             if (decoded.startsWith("alo://", ignoreCase = true) || decoded.startsWith("https://", ignoreCase = true)) {
-                return parseUriPayload(decoded)
+                return parseUriPayload(decoded, defaultClusterUrl = defaultClusterUrl)
             }
         }
 
@@ -73,7 +85,11 @@ object QrProvisioningManager {
         )
     }
 
-    private fun parseJsonPayload(jsonText: String, sourceFormat: String): QrParseResult {
+    private fun parseJsonPayload(
+        jsonText: String,
+        sourceFormat: String,
+        defaultClusterUrl: String?
+    ): QrParseResult {
         return runCatching {
             val map = jsonMapAdapter.fromJson(jsonText)
                 ?: return QrParseResult.Error("Invalid JSON provisioning payload: empty object")
@@ -85,13 +101,16 @@ object QrProvisioningManager {
                 return ""
             }
 
-            val cluster = str("clusterUrl", "serverUrl", "cluster").trimEnd('/')
-            val token = str("enrollmentToken", "token")
+            val cluster = str("clusterUrl", "serverUrl", "cluster", "apiBaseUrl")
+                .ifBlank { defaultClusterUrl.orEmpty() }
+                .trimEnd('/')
+            val token = str("enrollmentToken", "pairingToken", "token")
             val org = str("organizationId", "org").ifBlank { "ALO_CRM" }
             val name = str("deviceName", "name")
             val fp = str("clusterFingerprint", "fp").ifBlank { null }
+            val explicitMode = str("mode", "protocol").lowercase()
 
-            validateExtractedPayload(cluster, token, org, name, fp, sourceFormat)
+            validateExtractedPayload(cluster, token, org, name, fp, sourceFormat, explicitMode)
         }.getOrElse { ex ->
             QrParseResult.Error("Invalid JSON provisioning payload: ${ex.message ?: "malformed JSON"}")
         }
@@ -125,7 +144,7 @@ object QrProvisioningManager {
         String(out.toByteArray(), Charsets.UTF_8).trim()
     }.getOrNull()
 
-    private fun parseUriPayload(rawUri: String): QrParseResult {
+    private fun parseUriPayload(rawUri: String, defaultClusterUrl: String?): QrParseResult {
         return runCatching {
             val uri = URI(rawUri)
             val scheme = uri.scheme?.lowercase().orEmpty()
@@ -134,7 +153,10 @@ object QrProvisioningManager {
 
             val cluster = when {
                 scheme == "alo" && host == "enroll" -> {
-                    params["cluster"].orEmpty().ifBlank { params["server"].orEmpty() }
+                    params["cluster"].orEmpty()
+                        .ifBlank { params["server"].orEmpty() }
+                        .ifBlank { params["api"].orEmpty() }
+                        .ifBlank { defaultClusterUrl.orEmpty() }
                 }
                 scheme == "https" -> {
                     val explicit = params["cluster"].orEmpty().ifBlank { params["server"].orEmpty() }
@@ -143,12 +165,16 @@ object QrProvisioningManager {
                 else -> return QrParseResult.Error("Unrecognized URI host '$host'. Expected alo://enroll?...")
             }.trim().trimEnd('/')
 
-            val token = params["token"].orEmpty().ifBlank { params["code"].orEmpty() }.trim()
+            val token = params["token"].orEmpty()
+                .ifBlank { params["pairingToken"].orEmpty() }
+                .ifBlank { params["code"].orEmpty() }
+                .trim()
             val org = params["org"].orEmpty().ifBlank { params["organizationId"].orEmpty() }.trim().ifBlank { "ALO_CRM" }
             val name = params["name"].orEmpty().ifBlank { params["deviceName"].orEmpty() }.trim()
             val fp = params["fp"].orEmpty().ifBlank { params["fingerprint"].orEmpty() }.trim().ifBlank { null }
+            val explicitMode = params["mode"].orEmpty().lowercase()
 
-            validateExtractedPayload(cluster, token, org, name, fp, sourceFormat = "QR_URI")
+            validateExtractedPayload(cluster, token, org, name, fp, sourceFormat = "QR_URI", explicitMode = explicitMode)
         }.getOrElse { ex ->
             QrParseResult.Error("Malformed provisioning URI: ${ex.message ?: "parse error"}")
         }
@@ -160,17 +186,27 @@ object QrProvisioningManager {
         organizationId: String,
         deviceName: String,
         clusterFingerprint: String?,
-        sourceFormat: String
+        sourceFormat: String,
+        explicitMode: String = ""
     ): QrParseResult {
         if (!clusterUrl.startsWith("https://")) {
-            return QrParseResult.Error("Security check failed: Cluster URL must use HTTPS.")
+            return QrParseResult.Error("Security check failed: Backend URL must use HTTPS.")
         }
         val uri = runCatching { URI(clusterUrl) }.getOrNull()
         if (uri == null || uri.host.isNullOrBlank()) {
-            return QrParseResult.Error("Cluster URL does not contain a valid hostname.")
+            return QrParseResult.Error("Backend URL does not contain a valid hostname.")
+        }
+        if (!uri.userInfo.isNullOrBlank() || !uri.rawQuery.isNullOrBlank() || !uri.rawFragment.isNullOrBlank()) {
+            return QrParseResult.Error("Security check failed: Backend URL must not include embedded credentials, query parameters, or fragments.")
         }
         if (enrollmentToken.length < 8) {
-            return QrParseResult.Error("Enrollment token is missing or too short (minimum 8 characters).")
+            return QrParseResult.Error("Enrollment/pairing token is missing or too short (minimum 8 characters).")
+        }
+        val pairingMode = when {
+            explicitMode == "platform" || explicitMode == "pairing" -> PairingProtocolMode.PLATFORM_PAIRING
+            explicitMode == "cluster" || explicitMode == "enroll" -> PairingProtocolMode.CLUSTER_ENROLL
+            enrollmentToken.startsWith("alo_pair_", ignoreCase = true) -> PairingProtocolMode.PLATFORM_PAIRING
+            else -> PairingProtocolMode.CLUSTER_ENROLL
         }
         return QrParseResult.Success(
             ClusterProvisioningPayload(
@@ -179,7 +215,8 @@ object QrProvisioningManager {
                 organizationId = organizationId,
                 deviceName = deviceName,
                 clusterFingerprint = clusterFingerprint,
-                sourceFormat = sourceFormat
+                sourceFormat = sourceFormat,
+                pairingMode = pairingMode
             )
         )
     }

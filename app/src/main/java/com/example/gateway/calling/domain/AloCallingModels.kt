@@ -119,7 +119,8 @@ data class CallGovernancePolicy(
     val dhakaCloseHour: Int = 18,
     val fridayClosed: Boolean = true,
     val requireOwnerApprovalForSensitiveChanges: Boolean = true,
-    val urgentHotlineE164: String? = null
+    val urgentHotlineE164: String? = null,
+    val mainWhatsAppE164: String? = null
 )
 
 data class CallQualitySnapshot(

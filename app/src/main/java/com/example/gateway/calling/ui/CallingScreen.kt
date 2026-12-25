@@ -759,7 +759,7 @@ private fun AdminGovernanceAndPoolCard(
             ) {
                 Text("WhatsApp Pool & SLA Rules", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    text = "Main: ${AloCallingEngine.ALO_MAIN_WHATSAPP_LOCAL} • Urgent Line: ${state.governancePolicy.urgentHotlineE164 ?: "Server-configured"} • Pool Lines Loaded: ${state.whatsAppPool.size}",
+                    text = "Main: ${state.governancePolicy.mainWhatsAppE164 ?: "Server-configured"} • Urgent Line: ${state.governancePolicy.urgentHotlineE164 ?: "Server-configured"} • Pool Lines Loaded: ${state.whatsAppPool.size}",
                     style = MonoLabelStyle,
                     color = CyanElectric
                 )

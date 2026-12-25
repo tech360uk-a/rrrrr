@@ -7,8 +7,6 @@ import java.time.ZonedDateTime
 
 object AloCallingEngine {
 
-    const val ALO_MAIN_WHATSAPP_LOCAL = "01805020100"
-    const val ALO_MAIN_WHATSAPP_E164 = "+8801805020100"
     val FOLLOW_UP_DAY_OFFSETS = listOf(3, 7, 14, 21, 25, 30)
 
     private val DHAKA_ZONE: ZoneId = ZoneId.of("Asia/Dhaka")
@@ -18,10 +16,10 @@ object AloCallingEngine {
     private val E164_REGEX = Regex("^\\+[1-9]\\d{7,14}$")
 
     /**
-     * Validates and normalizes a server-delivered urgent support hotline number.
-     * Owner/hotline numbers must never be hardcoded in client source or APK resources.
+     * Validates and normalizes a server-delivered phone number (hotline or main WhatsApp line).
+     * Phone numbers must never be hardcoded in client source or APK resources.
      */
-    fun validateUrgentHotlineE164(raw: String?): String? {
+    fun validateServerPhoneE164(raw: String?): String? {
         if (raw.isNullOrBlank()) return null
         val cleaned = raw.trim().replace(Regex("[\\s\\-()]"), "")
         return when {
@@ -31,6 +29,12 @@ object AloCallingEngine {
             else -> null
         }
     }
+
+    /**
+     * Validates and normalizes a server-delivered urgent support hotline number.
+     * Owner/hotline numbers must never be hardcoded in client source or APK resources.
+     */
+    fun validateUrgentHotlineE164(raw: String?): String? = validateServerPhoneE164(raw)
 
     /**
      * Validates that calling governance is enabled and carries a properly formatted

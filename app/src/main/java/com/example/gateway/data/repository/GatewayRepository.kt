@@ -36,6 +36,7 @@ import com.example.gateway.otp.OtpVerifyResult
 import com.example.gateway.otp.ZeroCostOtpDispatchResult
 import com.example.gateway.otp.ZeroCostOtpRouter
 import com.example.gateway.security.AuthHeaderScheme
+import com.example.gateway.security.BackendPlatformMode
 import com.example.gateway.security.E2eeCipher
 import com.example.gateway.security.EnrollmentStatus
 import com.example.gateway.security.GatewayConfig
@@ -59,7 +60,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.net.URI
 import java.util.UUID
 
 sealed class OperationOutcome<out T> {
@@ -73,6 +78,14 @@ data class NodeRegistrationResult(
     val apiSecretKey: String,
     val crmSynced: Boolean,
     val crmSyncNote: String
+)
+
+data class BackendHealthProbeResult(
+    val targetUrl: String,
+    val httpCode: Int,
+    val latencyMs: Long,
+    val serverStatus: String,
+    val summary: String
 )
 
 class GatewayRepository(
@@ -1011,6 +1024,222 @@ class GatewayRepository(
             "URL=$cleanUrl • Scheme=${authHeaderScheme.headerName} • Primary=${if (primaryApiKey != null) "updated" else "kept"} • Secondary=${if (secondaryApiKey != null) "updated" else "kept"}"
         )
         return OperationOutcome.Success(Unit, "API authentication settings encrypted and saved.")
+    }
+
+    fun validateHttpsBackendUrl(rawUrl: String): OperationOutcome<String> {
+        val cleanUrl = rawUrl.trim().trimEnd('/')
+        if (cleanUrl.isBlank()) {
+            return OperationOutcome.Failure("Backend API URL cannot be empty.")
+        }
+        if (!cleanUrl.startsWith("https://")) {
+            return OperationOutcome.Failure("Backend API URL must start with https:// (TLS required).")
+        }
+        val uri = runCatching { URI(cleanUrl) }.getOrNull()
+            ?: return OperationOutcome.Failure("Backend API URL is malformed.")
+        if (uri.host.isNullOrBlank()) {
+            return OperationOutcome.Failure("Backend API URL must include a valid hostname.")
+        }
+        if (!uri.userInfo.isNullOrBlank() || !uri.rawQuery.isNullOrBlank() || !uri.rawFragment.isNullOrBlank()) {
+            return OperationOutcome.Failure("Backend API URL must not include embedded credentials, query parameters, or fragments.")
+        }
+        return OperationOutcome.Success(cleanUrl, "Valid HTTPS endpoint.")
+    }
+
+    suspend fun saveBackendEndpointConfig(
+        serverBaseUrl: String,
+        platformMode: BackendPlatformMode,
+        healthEndpointPath: String,
+        pairingClaimPath: String,
+        enrollmentPath: String,
+        clearCredentialsOnOriginChange: Boolean
+    ): OperationOutcome<String> {
+        val validated = validateHttpsBackendUrl(serverBaseUrl)
+        val cleanUrl = when (validated) {
+            is OperationOutcome.Success -> validated.data
+            is OperationOutcome.Failure -> return validated
+        }
+        val previousUrl = prefsStore.configFlow.first().serverBaseUrl.trim().trimEnd('/')
+        val originChanged = !previousUrl.equals(cleanUrl, ignoreCase = true)
+
+        prefsStore.saveBackendEndpointConfig(
+            serverBaseUrl = cleanUrl,
+            platformMode = platformMode,
+            healthEndpointPath = healthEndpointPath,
+            pairingClaimPath = pairingClaimPath,
+            enrollmentPath = enrollmentPath,
+            clearCredentialsOnOriginChange = clearCredentialsOnOriginChange
+        )
+        logAudit(
+            "CONFIG",
+            if (originChanged && clearCredentialsOnOriginChange) AuditSeverity.WARN else AuditSeverity.INFO,
+            "Backend API endpoint updated",
+            "host=$cleanUrl • mode=${platformMode.name} • credentialsCleared=${originChanged && clearCredentialsOnOriginChange}"
+        )
+        val note = if (originChanged && clearCredentialsOnOriginChange) {
+            "Backend updated to $cleanUrl. Prior host credentials cleared for security — pair or enter new tokens."
+        } else {
+            "Backend endpoint saved: $cleanUrl"
+        }
+        return OperationOutcome.Success(cleanUrl, note)
+    }
+
+    suspend fun probeBackendEndpoint(
+        serverBaseUrl: String,
+        healthPath: String
+    ): OperationOutcome<BackendHealthProbeResult> = withContext(Dispatchers.IO) {
+        val cleanUrl = when (val v = validateHttpsBackendUrl(serverBaseUrl)) {
+            is OperationOutcome.Success -> v.data
+            is OperationOutcome.Failure -> {
+                prefsStore.recordEndpointCheckResult(false, 0L, v.message)
+                return@withContext v
+            }
+        }
+        val normalizedPath = healthPath.trim().let {
+            if (it.isBlank()) "/api/v1/health" else if (it.startsWith("/")) it else "/$it"
+        }
+        val targetUrl = "$cleanUrl$normalizedPath"
+        val startNs = System.nanoTime()
+        val request = Request.Builder()
+            .url(targetUrl)
+            .get()
+            .header("Accept", "application/json")
+            .header("X-Request-Id", UUID.randomUUID().toString())
+            .build()
+
+        runCatching {
+            networkClient.newCall(request).execute().use { res ->
+                val latencyMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+                val rawBody = res.body?.string().orEmpty()
+                val json = runCatching { JSONObject(rawBody) }.getOrNull()
+                val serverStatus = json?.optString("status").orEmpty()
+                    .ifBlank { if (res.isSuccessful) "ok" else "error" }
+                val serviceName = json?.optString("service").orEmpty()
+                val releaseGate = json?.optString("releaseGate").orEmpty()
+                val details = buildList {
+                    add("HTTP ${res.code}")
+                    add("${latencyMs}ms")
+                    add("status=$serverStatus")
+                    if (serviceName.isNotBlank()) add(serviceName)
+                    if (releaseGate.isNotBlank()) add("gate=$releaseGate")
+                }.joinToString(" • ")
+
+                prefsStore.recordEndpointCheckResult(res.isSuccessful, latencyMs, details)
+                logAudit(
+                    "CONFIG",
+                    if (res.isSuccessful) AuditSeverity.INFO else AuditSeverity.WARN,
+                    "Backend health probe",
+                    "$targetUrl -> $details"
+                )
+                val result = BackendHealthProbeResult(
+                    targetUrl = targetUrl,
+                    httpCode = res.code,
+                    latencyMs = latencyMs,
+                    serverStatus = serverStatus,
+                    summary = details
+                )
+                if (res.isSuccessful) {
+                    OperationOutcome.Success(result, "Connected: $details")
+                } else {
+                    OperationOutcome.Failure("Backend responded with $details", res.code)
+                }
+            }
+        }.getOrElse { ex ->
+            val err = ex.message ?: "Unable to reach $targetUrl"
+            prefsStore.recordEndpointCheckResult(false, 0L, err)
+            logAudit("CONFIG", AuditSeverity.ERROR, "Backend health probe failed", "$targetUrl -> $err")
+            OperationOutcome.Failure("Connection failed: $err")
+        }
+    }
+
+    /**
+     * Claims a short-lived, single-use QR pairing token issued by the independent
+     * `alo-gateway-platform` backend (`POST /api/v1/pairing-sessions/claim`).
+     * Never logs raw pairing tokens or issued device tokens.
+     */
+    suspend fun claimPlatformPairingSession(
+        pairingToken: String,
+        serverBaseUrl: String,
+        deviceName: String
+    ): OperationOutcome<String> = withContext(Dispatchers.IO) {
+        val cleanUrl = when (val v = validateHttpsBackendUrl(serverBaseUrl)) {
+            is OperationOutcome.Success -> v.data
+            is OperationOutcome.Failure -> return@withContext v
+        }
+        val cleanToken = pairingToken.trim()
+        if (cleanToken.length < 8) {
+            return@withContext OperationOutcome.Failure("Pairing token is missing or too short.")
+        }
+        val config = prefsStore.configFlow.first()
+        val claimPath = config.pairingClaimPath.let {
+            if (it.isBlank()) "/api/v1/pairing-sessions/claim" else if (it.startsWith("/")) it else "/$it"
+        }
+        val targetUrl = "$cleanUrl$claimPath"
+        val resolvedName = deviceName.trim().ifBlank { "${Build.MANUFACTURER} ${Build.MODEL}" }
+
+        val payload = JSONObject()
+            .put("pairingToken", cleanToken)
+            .put("deviceName", resolvedName)
+            .put("appVersion", BuildConfig.VERSION_NAME)
+            .toString()
+
+        val request = Request.Builder()
+            .url(targetUrl)
+            .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .header("Accept", "application/json")
+            .header("X-Request-Id", UUID.randomUUID().toString())
+            .build()
+
+        runCatching {
+            networkClient.newCall(request).execute().use { res ->
+                val rawBody = res.body?.string().orEmpty()
+                val json = runCatching { JSONObject(rawBody) }.getOrNull()
+                val issuedToken = json?.optString("deviceToken").orEmpty()
+                val deviceObj = json?.optJSONObject("device")
+                val deviceId = deviceObj?.optString("id").orEmpty().ifBlank { prefsStore.ensureDeviceId() }
+                val orgId = deviceObj?.optString("organizationId").orEmpty()
+
+                if (res.isSuccessful && json?.optBoolean("ok") == true && issuedToken.isNotBlank()) {
+                    prefsStore.saveBackendEndpointConfig(
+                        serverBaseUrl = cleanUrl,
+                        platformMode = BackendPlatformMode.INDEPENDENT_PLATFORM,
+                        healthEndpointPath = config.healthEndpointPath,
+                        pairingClaimPath = claimPath,
+                        enrollmentPath = config.enrollmentPath,
+                        clearCredentialsOnOriginChange = false
+                    )
+                    prefsStore.saveEnrollmentCredentials(
+                        deviceId = deviceId,
+                        organizationId = orgId,
+                        deviceToken = issuedToken,
+                        deviceSecret = "",
+                        expiresAt = 0L,
+                        status = EnrollmentStatus.ACTIVE
+                    )
+                    logAudit(
+                        category = "ENROLLMENT",
+                        severity = AuditSeverity.INFO,
+                        title = "Device paired via QR session",
+                        detail = "deviceId=$deviceId • host=$cleanUrl • org=${orgId.ifBlank { "default" }} • tokenFp=${crypto.sha256Prefix(issuedToken)}"
+                    )
+                    OperationOutcome.Success(deviceId, "Device securely paired with $cleanUrl.")
+                } else {
+                    val err = json?.optString("error").orEmpty()
+                        .ifBlank { json?.optString("message").orEmpty() }
+                        .ifBlank { "HTTP ${res.code} ${res.message}" }
+                    logAudit(
+                        category = "ENROLLMENT",
+                        severity = AuditSeverity.ERROR,
+                        title = "QR pairing session rejected",
+                        detail = "host=$cleanUrl • http=${res.code} • reason=$err"
+                    )
+                    OperationOutcome.Failure("Pairing failed: $err", res.code)
+                }
+            }
+        }.getOrElse { ex ->
+            val err = ex.message ?: "Network error"
+            logAudit("ENROLLMENT", AuditSeverity.ERROR, "QR pairing request error", "host=$cleanUrl • $err")
+            OperationOutcome.Failure("Pairing request failed: $err")
+        }
     }
 
     suspend fun generateAndSaveBackendApiToken(): OperationOutcome<String> {

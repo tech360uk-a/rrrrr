@@ -44,6 +44,32 @@ enum class AuthHeaderScheme(val label: String, val headerName: String) {
     }
 }
 
+enum class BackendPlatformMode(
+    val label: String,
+    val defaultHealthPath: String,
+    val defaultPairingClaimPath: String,
+    val defaultEnrollmentPath: String
+) {
+    INDEPENDENT_PLATFORM(
+        label = "Independent Platform (/api/v1)",
+        defaultHealthPath = "/api/v1/health",
+        defaultPairingClaimPath = "/api/v1/pairing-sessions/claim",
+        defaultEnrollmentPath = "/api/devices/enroll"
+    ),
+    ALO_CLUSTER(
+        label = "ALO Labs Cluster",
+        defaultHealthPath = "/api/communication/v1/health",
+        defaultPairingClaimPath = "/api/v1/pairing-sessions/claim",
+        defaultEnrollmentPath = "/api/devices/enroll"
+    );
+
+    companion object {
+        fun fromStored(name: String?): BackendPlatformMode {
+            return entries.firstOrNull { it.name == name } ?: INDEPENDENT_PLATFORM
+        }
+    }
+}
+
 data class GatewayConfig(
     val serverBaseUrl: String = "https://alolabs.net",
     val deviceId: String = "",
@@ -101,14 +127,15 @@ data class GatewayConfig(
     val mqttLastPublishedAt: Long = 0L,
     val mqttLastPublishOk: Boolean? = null,
     val mqttLastError: String? = null,
-    /**
-     * True when at least one stored credential exists but could not be decrypted
-     * (invalidated Keystore key / corrupted ciphertext / legacy plaintext). Lets
-     * UI distinguish "re-enter after key loss" from "not configured yet" instead
-     * of silently presenting an empty configuration.
-     */
-    val credentialDecryptFailed: Boolean = false,
-    val manualSimNumbers: Map<Int, String> = emptyMap()
+    val manualSimNumbers: Map<Int, String> = emptyMap(),
+    val backendPlatformMode: BackendPlatformMode = BackendPlatformMode.INDEPENDENT_PLATFORM,
+    val healthEndpointPath: String = "/api/v1/health",
+    val pairingClaimPath: String = "/api/v1/pairing-sessions/claim",
+    val enrollmentPath: String = "/api/devices/enroll",
+    val lastEndpointCheckAt: Long = 0L,
+    val lastEndpointCheckOk: Boolean? = null,
+    val lastEndpointCheckMessage: String? = null,
+    val lastEndpointLatencyMs: Long = 0L
 )
 
 class GatewayPreferencesStore(
@@ -166,26 +193,25 @@ class GatewayPreferencesStore(
         val LAST_AUTH_CHECK_OK = booleanPreferencesKey("last_auth_check_ok")
         val LAST_AUTH_CHECK_MSG = stringPreferencesKey("last_auth_check_msg")
         val ENC_MANUAL_SIM_NUMBERS = stringPreferencesKey("enc_manual_sim_numbers")
+        val BACKEND_PLATFORM_MODE = stringPreferencesKey("backend_platform_mode")
+        val HEALTH_ENDPOINT_PATH = stringPreferencesKey("health_endpoint_path")
+        val PAIRING_CLAIM_PATH = stringPreferencesKey("pairing_claim_path")
+        val ENROLLMENT_PATH = stringPreferencesKey("enrollment_path")
+        val LAST_ENDPOINT_CHECK_AT = longPreferencesKey("last_endpoint_check_at")
+        val LAST_ENDPOINT_CHECK_OK = booleanPreferencesKey("last_endpoint_check_ok")
+        val LAST_ENDPOINT_CHECK_MSG = stringPreferencesKey("last_endpoint_check_msg")
+        val LAST_ENDPOINT_LATENCY_MS = longPreferencesKey("last_endpoint_latency_ms")
     }
 
     val configFlow: Flow<GatewayConfig> = context.gatewayDataStore.data.map { prefs ->
-        // Decryption failures are tracked separately from "not configured" so an
-        // invalidated Keystore key surfaces as credentialDecryptFailed rather than
-        // an apparently empty (valid) configuration.
-        var decryptFailed = false
-        fun dec(key: Preferences.Key<String>): String {
-            val result = crypto.decryptResult(prefs[key].orEmpty())
-            if (result.isFailure) decryptFailed = true
-            return result.getOrDefault("")
-        }
-        val rawToken = dec(Keys.ENC_DEVICE_TOKEN)
-        val rawSecret = dec(Keys.ENC_DEVICE_SECRET)
-        val rawApiKey = dec(Keys.ENC_PUBLIC_API_KEY)
-        val rawSecondaryKey = dec(Keys.ENC_SECONDARY_API_KEY)
-        val rawLocalKey = dec(Keys.ENC_LOCAL_API_KEY)
-        val rawE2ee = dec(Keys.ENC_E2EE_PASSPHRASE)
-        val rawMqttPass = dec(Keys.ENC_MQTT_PASSWORD)
-        val rawManualSims = dec(Keys.ENC_MANUAL_SIM_NUMBERS)
+        val rawToken = crypto.decrypt(prefs[Keys.ENC_DEVICE_TOKEN].orEmpty())
+        val rawSecret = crypto.decrypt(prefs[Keys.ENC_DEVICE_SECRET].orEmpty())
+        val rawApiKey = crypto.decrypt(prefs[Keys.ENC_PUBLIC_API_KEY].orEmpty())
+        val rawSecondaryKey = crypto.decrypt(prefs[Keys.ENC_SECONDARY_API_KEY].orEmpty())
+        val rawLocalKey = crypto.decrypt(prefs[Keys.ENC_LOCAL_API_KEY].orEmpty())
+        val rawE2ee = crypto.decrypt(prefs[Keys.ENC_E2EE_PASSPHRASE].orEmpty())
+        val rawMqttPass = crypto.decrypt(prefs[Keys.ENC_MQTT_PASSWORD].orEmpty())
+        val rawManualSims = crypto.decrypt(prefs[Keys.ENC_MANUAL_SIM_NUMBERS].orEmpty())
         val parsedManualSims = parseManualSimMap(rawManualSims)
         val authScheme = AuthHeaderScheme.fromStored(prefs[Keys.AUTH_HEADER_SCHEME])
         val statusName = prefs[Keys.ENROLLMENT_STATUS] ?: EnrollmentStatus.UNENROLLED.name
@@ -248,8 +274,15 @@ class GatewayPreferencesStore(
             mqttLastPublishedAt = prefs[Keys.MQTT_LAST_PUBLISHED_AT] ?: 0L,
             mqttLastPublishOk = prefs[Keys.MQTT_LAST_PUBLISH_OK],
             mqttLastError = prefs[Keys.MQTT_LAST_ERROR],
-            credentialDecryptFailed = decryptFailed,
-            manualSimNumbers = parsedManualSims
+            manualSimNumbers = parsedManualSims,
+            backendPlatformMode = BackendPlatformMode.fromStored(prefs[Keys.BACKEND_PLATFORM_MODE]),
+            healthEndpointPath = prefs[Keys.HEALTH_ENDPOINT_PATH] ?: "/api/v1/health",
+            pairingClaimPath = prefs[Keys.PAIRING_CLAIM_PATH] ?: "/api/v1/pairing-sessions/claim",
+            enrollmentPath = prefs[Keys.ENROLLMENT_PATH] ?: "/api/devices/enroll",
+            lastEndpointCheckAt = prefs[Keys.LAST_ENDPOINT_CHECK_AT] ?: 0L,
+            lastEndpointCheckOk = prefs[Keys.LAST_ENDPOINT_CHECK_OK],
+            lastEndpointCheckMessage = prefs[Keys.LAST_ENDPOINT_CHECK_MSG],
+            lastEndpointLatencyMs = prefs[Keys.LAST_ENDPOINT_LATENCY_MS] ?: 0L
         )
     }
 
@@ -310,8 +343,7 @@ class GatewayPreferencesStore(
     suspend fun purgeLegacyPlaintextCredentials() {
         context.gatewayDataStore.edit { prefs ->
             listOf(Keys.ENC_DEVICE_TOKEN, Keys.ENC_DEVICE_SECRET, Keys.ENC_PUBLIC_API_KEY,
-                Keys.ENC_SECONDARY_API_KEY, Keys.ENC_LOCAL_API_KEY, Keys.ENC_E2EE_PASSPHRASE,
-                Keys.ENC_MQTT_PASSWORD).forEach { key ->
+                Keys.ENC_LOCAL_API_KEY, Keys.ENC_E2EE_PASSPHRASE).forEach { key ->
                 if (prefs[key]?.startsWith("RAW:") == true) prefs.remove(key)
             }
         }
@@ -482,6 +514,60 @@ class GatewayPreferencesStore(
             prefs[Keys.LAST_AUTH_CHECK_OK] = ok
             prefs[Keys.LAST_AUTH_CHECK_MSG] = message
         }
+    }
+
+    suspend fun saveBackendEndpointConfig(
+        serverBaseUrl: String,
+        platformMode: BackendPlatformMode,
+        healthEndpointPath: String,
+        pairingClaimPath: String,
+        enrollmentPath: String,
+        clearCredentialsOnOriginChange: Boolean
+    ) {
+        context.gatewayDataStore.edit { prefs ->
+            val cleanUrl = serverBaseUrl.trim().trimEnd('/')
+            val previousUrl = (prefs[Keys.SERVER_BASE_URL] ?: "https://alolabs.net").trim().trimEnd('/')
+            prefs[Keys.SERVER_BASE_URL] = cleanUrl
+            prefs[Keys.BACKEND_PLATFORM_MODE] = platformMode.name
+            val normHealth = normalizePath(healthEndpointPath, platformMode.defaultHealthPath)
+            val normClaim = normalizePath(pairingClaimPath, platformMode.defaultPairingClaimPath)
+            val normEnroll = normalizePath(enrollmentPath, platformMode.defaultEnrollmentPath)
+            prefs[Keys.HEALTH_ENDPOINT_PATH] = normHealth
+            prefs[Keys.AUTH_ENDPOINT_PATH] = normHealth
+            prefs[Keys.PAIRING_CLAIM_PATH] = normClaim
+            prefs[Keys.ENROLLMENT_PATH] = normEnroll
+
+            if (clearCredentialsOnOriginChange && !previousUrl.equals(cleanUrl, ignoreCase = true)) {
+                prefs.remove(Keys.ENC_DEVICE_TOKEN)
+                prefs.remove(Keys.ENC_DEVICE_SECRET)
+                prefs.remove(Keys.ENC_PUBLIC_API_KEY)
+                prefs.remove(Keys.ENC_SECONDARY_API_KEY)
+                prefs[Keys.TOKEN_EXPIRES_AT] = 0L
+                prefs[Keys.ENROLLMENT_STATUS] = EnrollmentStatus.UNENROLLED.name
+                prefs.remove(Keys.LAST_AUTH_CHECK_OK)
+                prefs.remove(Keys.LAST_AUTH_CHECK_MSG)
+                prefs[Keys.LAST_AUTH_CHECK_AT] = 0L
+                prefs.remove(Keys.LAST_ENDPOINT_CHECK_OK)
+                prefs.remove(Keys.LAST_ENDPOINT_CHECK_MSG)
+                prefs[Keys.LAST_ENDPOINT_CHECK_AT] = 0L
+                prefs[Keys.LAST_ENDPOINT_LATENCY_MS] = 0L
+            }
+        }
+    }
+
+    suspend fun recordEndpointCheckResult(ok: Boolean, latencyMs: Long, message: String) {
+        context.gatewayDataStore.edit { prefs ->
+            prefs[Keys.LAST_ENDPOINT_CHECK_AT] = System.currentTimeMillis()
+            prefs[Keys.LAST_ENDPOINT_CHECK_OK] = ok
+            prefs[Keys.LAST_ENDPOINT_LATENCY_MS] = latencyMs.coerceAtLeast(0L)
+            prefs[Keys.LAST_ENDPOINT_CHECK_MSG] = message
+        }
+    }
+
+    private fun normalizePath(raw: String, fallback: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return fallback
+        return if (trimmed.startsWith("/")) trimmed else "/$trimmed"
     }
 
     fun generateSecureToken(prefix: String = "alo_tok"): String {

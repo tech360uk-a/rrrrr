@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Api
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.ListAlt
@@ -64,6 +65,7 @@ import com.example.gateway.sms.PermissionManager
 import com.example.gateway.ui.components.StatusPill
 import com.example.gateway.ui.screens.ApiHubScreen
 import com.example.gateway.ui.screens.ApiKeysScreen
+import com.example.gateway.ui.screens.BackendEndpointScreen
 import com.example.gateway.ui.screens.DispatchConsoleScreen
 import com.example.gateway.ui.screens.EnrollmentScreen
 import com.example.gateway.ui.screens.OverviewScreen
@@ -84,6 +86,7 @@ const val ROUTE_ENROLLMENT = "enrollment"
 const val ROUTE_DISPATCH_CONSOLE = "dispatch_console"
 const val ROUTE_WEBHOOKS = "webhooks"
 const val ROUTE_API_KEYS = "api_keys"
+const val ROUTE_BACKEND_ENDPOINT = "backend_endpoint"
 
 private data class NavDestination(
     val route: String,
@@ -105,6 +108,7 @@ private val RAIL_DESTINATIONS = BOTTOM_DESTINATIONS +
         NavDestination(ROUTE_DISPATCH_CONSOLE, R.string.nav_dispatch_console, Icons.AutoMirrored.Filled.Send, "nav_dispatch_console"),
         NavDestination(ROUTE_WEBHOOKS, R.string.nav_webhooks, Icons.Default.Webhook, "nav_webhooks"),
         NavDestination(ROUTE_API_KEYS, R.string.nav_api_keys, Icons.Default.Key, "nav_api_keys"),
+        NavDestination(ROUTE_BACKEND_ENDPOINT, R.string.nav_backend_endpoint, Icons.Default.CloudSync, "nav_backend_endpoint"),
         NavDestination(ROUTE_SECURITY, R.string.nav_settings, Icons.Default.Security, "nav_security")
     )
 
@@ -286,6 +290,7 @@ fun AloGatewayRoot(
                                 onOpenDeliveryReports = { navigateTo(ROUTE_QUEUE) },
                                 onOpenWebhooks = { navigateTo(ROUTE_WEBHOOKS) },
                                 onOpenApiKeys = { navigateTo(ROUTE_API_KEYS) },
+                                onOpenBackendEndpoint = { navigateTo(ROUTE_BACKEND_ENDPOINT) },
                                 onRefreshHealth = viewModel::refreshSystemHealth,
                                 onPushTelemetryNow = viewModel::pushSimTelemetryNow
                             )
@@ -369,7 +374,8 @@ fun AloGatewayRoot(
                                 },
                                 onSaveSettings = viewModel::saveServerSettings,
                                 onOpenEnrollment = { navigateTo(ROUTE_ENROLLMENT) },
-                                onOpenApiKeys = { navigateTo(ROUTE_API_KEYS) }
+                                onOpenApiKeys = { navigateTo(ROUTE_API_KEYS) },
+                                onOpenBackendEndpoint = { navigateTo(ROUTE_BACKEND_ENDPOINT) }
                             )
                         }
                         composable(ROUTE_ENROLLMENT) {
@@ -384,7 +390,9 @@ fun AloGatewayRoot(
                                 onEnrollDevice = viewModel::enrollDevice,
                                 onRegisterNode = viewModel::registerGatewayNode,
                                 onToggleRevealNodeCredentials = viewModel::toggleRevealNodeCredentials,
-                                onClearPendingPayload = viewModel::clearPendingProvisioningPayload
+                                onClearPendingPayload = viewModel::clearPendingProvisioningPayload,
+                                onClaimPlatformPairing = viewModel::claimPlatformPairingSession,
+                                onOpenBackendEndpoint = { navigateTo(ROUTE_BACKEND_ENDPOINT) }
                             )
                         }
                         composable(ROUTE_DISPATCH_CONSOLE) {
@@ -440,6 +448,20 @@ fun AloGatewayRoot(
                                 onRotateDeviceToken = viewModel::rotateDeviceToken,
                                 onRotateLocalApiKey = viewModel::rotateLocalApiKey,
                                 onToggleRevealLocalApiKey = viewModel::toggleRevealLocalApiKey
+                            )
+                        }
+                        composable(ROUTE_BACKEND_ENDPOINT) {
+                            BackendEndpointScreen(
+                                state = state,
+                                onBack = {
+                                    if (!navController.popBackStack()) {
+                                        navigateTo(ROUTE_OVERVIEW)
+                                    }
+                                },
+                                onSaveEndpoint = viewModel::saveBackendEndpointConfig,
+                                onProbeEndpoint = viewModel::probeBackendEndpoint,
+                                onOpenQrPairing = { navigateTo(ROUTE_ENROLLMENT) },
+                                onOpenApiKeys = { navigateTo(ROUTE_API_KEYS) }
                             )
                         }
                     }

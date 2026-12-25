@@ -91,6 +91,7 @@ fun OverviewScreen(
     onOpenDeliveryReports: () -> Unit = {},
     onOpenWebhooks: () -> Unit = {},
     onOpenApiKeys: () -> Unit = {},
+    onOpenBackendEndpoint: () -> Unit = {},
     onRefreshHealth: (recordHeartbeat: Boolean) -> Unit = {},
     onPushTelemetryNow: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -574,6 +575,46 @@ fun OverviewScreen(
                         Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("API Keys")
+                    }
+                }
+            }
+        }
+
+        // Dynamic Backend API Endpoint Launcher
+        item {
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, CyanElectric.copy(alpha = 0.45f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text("Dynamic Backend API Endpoint", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "${config.serverBaseUrl} • ${config.backendPlatformMode.label}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    OutlinedButton(
+                        onClick = onOpenBackendEndpoint,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("overview_open_backend_endpoint_button")
+                    ) {
+                        Icon(Icons.Default.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Endpoint")
                     }
                 }
             }

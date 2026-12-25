@@ -20,6 +20,7 @@ import com.example.gateway.data.repository.GatewayRepository
 import com.example.gateway.data.repository.OperationOutcome
 import com.example.gateway.otp.ZeroCostOtpDispatchResult
 import com.example.gateway.security.AuthHeaderScheme
+import com.example.gateway.security.BackendPlatformMode
 import com.example.gateway.security.ClusterProvisioningPayload
 import com.example.gateway.security.GatewayConfig
 import com.example.gateway.security.QrParseResult
@@ -266,7 +267,8 @@ class GatewayViewModel(
     }
 
     fun handleIncomingProvisioningUri(rawUri: String): Boolean {
-        return when (val result = QrProvisioningManager.parseClusterProvisioningPayload(rawUri)) {
+        val defaultUrl = uiState.value.config.serverBaseUrl
+        return when (val result = QrProvisioningManager.parseClusterProvisioningPayload(rawUri, defaultClusterUrl = defaultUrl)) {
             is QrParseResult.Success -> {
                 pendingProvisioningFlow.value = result.payload
                 setBanner("QR provisioning payload loaded for ${result.payload.clusterUrl}", isError = false)
@@ -723,6 +725,58 @@ class GatewayViewModel(
                     revealedApiAuthTokensFlow.value = null
                     setBanner(res.message, isError = false)
                 }
+                is OperationOutcome.Failure -> setBanner(res.message, isError = true)
+            }
+            busyFlow.value = false
+        }
+    }
+
+    fun claimPlatformPairingSession(pairingToken: String, serverUrl: String, deviceName: String) {
+        viewModelScope.launch {
+            busyFlow.value = true
+            when (val res = repository.claimPlatformPairingSession(pairingToken, serverUrl, deviceName)) {
+                is OperationOutcome.Success -> setBanner(res.message, isError = false)
+                is OperationOutcome.Failure -> setBanner(res.message, isError = true)
+            }
+            busyFlow.value = false
+        }
+    }
+
+    fun saveBackendEndpointConfig(
+        serverBaseUrl: String,
+        platformMode: BackendPlatformMode,
+        healthEndpointPath: String,
+        pairingClaimPath: String,
+        enrollmentPath: String,
+        clearCredentialsOnOriginChange: Boolean
+    ) {
+        viewModelScope.launch {
+            busyFlow.value = true
+            when (
+                val res = repository.saveBackendEndpointConfig(
+                    serverBaseUrl = serverBaseUrl,
+                    platformMode = platformMode,
+                    healthEndpointPath = healthEndpointPath,
+                    pairingClaimPath = pairingClaimPath,
+                    enrollmentPath = enrollmentPath,
+                    clearCredentialsOnOriginChange = clearCredentialsOnOriginChange
+                )
+            ) {
+                is OperationOutcome.Success -> {
+                    revealedApiAuthTokensFlow.value = null
+                    setBanner(res.message, isError = false)
+                }
+                is OperationOutcome.Failure -> setBanner(res.message, isError = true)
+            }
+            busyFlow.value = false
+        }
+    }
+
+    fun probeBackendEndpoint(serverBaseUrl: String, healthPath: String) {
+        viewModelScope.launch {
+            busyFlow.value = true
+            when (val res = repository.probeBackendEndpoint(serverBaseUrl, healthPath)) {
+                is OperationOutcome.Success -> setBanner(res.message, isError = false)
                 is OperationOutcome.Failure -> setBanner(res.message, isError = true)
             }
             busyFlow.value = false
