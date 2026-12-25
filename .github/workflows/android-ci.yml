@@ -46,11 +46,17 @@ jobs:
           fi
           echo "Scanning range: ${RANGE:-<single commit>}"
           if [ -n "${RANGE}" ]; then
-            /tmp/gitleaks-bin/gitleaks detect --source . --log-opts="${RANGE}" --report-format json --report-path /tmp/gitleaks-report.json --redact
+            /tmp/gitleaks-bin/gitleaks detect --source . --log-opts="${RANGE}" --report-format json --report-path /tmp/gitleaks-report.json --redact > /tmp/gitleaks-out.txt 2>&1
           else
-            /tmp/gitleaks-bin/gitleaks detect --source . --report-format json --report-path /tmp/gitleaks-report.json --redact
+            /tmp/gitleaks-bin/gitleaks detect --source . --report-format json --report-path /tmp/gitleaks-report.json --redact > /tmp/gitleaks-out.txt 2>&1
           fi
           scan_status=$?
+          tail -n 15 /tmp/gitleaks-out.txt
+          if [ "${scan_status}" -ne 0 ] && [ ! -s /tmp/gitleaks-report.json ]; then
+            grep -iE "error|fatal|ERR|invalid|failed" /tmp/gitleaks-out.txt | tail -n 5 | while IFS= read -r line; do
+              echo "::error title=gitleaks tool::${line:0:300}"
+            done
+          fi
           python3 - <<'PYEOF'
           import json, os
           path = "/tmp/gitleaks-report.json"
@@ -162,7 +168,40 @@ jobs:
 
 
       - name: Android lint
-        run: ./gradlew :app:lintDebug --no-daemon
+        run: |
+          set +e
+          ./gradlew :app:lintDebug --no-daemon 2>&1 | tee lint.log
+          result=${PIPESTATUS[0]}
+          set -e
+          if [ "$result" -ne 0 ]; then
+            python3 - <<'PYEOF'
+          import glob
+          import xml.etree.ElementTree as ET
+
+          count = 0
+          for path in sorted(glob.glob("app/build/reports/lint-results-debug.xml")):
+              try:
+                  tree = ET.parse(path)
+              except Exception:
+                  continue
+              for issue in tree.getroot().iter("issue"):
+                  if issue.get("severity") != "Error":
+                      continue
+                  loc = issue.find("location")
+                  f = loc.get("file", "?") if loc is not None else "?"
+                  line = loc.get("line", "1") if loc is not None else "1"
+                  msg = (issue.get("message") or "")[:220]
+                  print(f"::error file={f},line={line},title=lint {issue.get('id', '')}::{msg}")
+                  count += 1
+                  if count >= 30:
+                      break
+          print(f"lint errors reported: {count}")
+          PYEOF
+            printf '### Android lint failure (last 80 lines)\n```\n' >> "$GITHUB_STEP_SUMMARY"
+            tail -n 80 lint.log >> "$GITHUB_STEP_SUMMARY"
+            printf '\n```\n' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$result"
 
       - name: Upload lint results (also on failure)
         if: always()
