@@ -25,6 +25,24 @@ interface SmsJobDao {
     @Query("SELECT * FROM sms_jobs WHERE status = 'FAILED' AND retryCount < maxRetries AND (nextRetryAt IS NULL OR nextRetryAt <= :now) ORDER BY priority ASC, acceptedAt ASC")
     suspend fun getRetryableFailedJobs(now: Long): List<SmsJobEntity>
 
+    /** Bulk retries are restricted to failures occurring before any modem submission. */
+    @Query("SELECT * FROM sms_jobs WHERE status = 'FAILED' AND submittedAt IS NULL ORDER BY acceptedAt DESC")
+    suspend fun getAllFailedOrUnknownJobs(): List<SmsJobEntity>
+
+    @Query("UPDATE sms_jobs SET status = 'QUEUED', maxRetries = :newMaxRetries, " +
+        "errorCode = NULL, errorMessage = NULL, nextRetryAt = NULL, syncedToServer = 0 " +
+        "WHERE id = :id AND status = 'FAILED' AND submittedAt IS NULL")
+    suspend fun requeueJobForManualRetry(id: String, newMaxRetries: Int): Int
+
+    @Query("UPDATE sms_jobs SET priority = :priority WHERE id = :id AND status IN ('QUEUED', 'ACCEPTED')")
+    suspend fun updatePriority(id: String, priority: Int): Int
+
+    @Query("DELETE FROM sms_jobs WHERE id = :id AND status = 'QUEUED'")
+    suspend fun deleteById(id: String): Int
+
+    @Query("DELETE FROM sms_jobs WHERE status = 'QUEUED'")
+    suspend fun clearPendingQueuedJobs(): Int
+
     @Query("SELECT * FROM sms_jobs WHERE syncedToServer = 0 AND remoteJobId IS NOT NULL")
     suspend fun getUnsyncedRemoteJobs(): List<SmsJobEntity>
 
@@ -242,6 +260,12 @@ interface OtpRecordDao {
             "AND status = 'DISPATCHED' ORDER BY createdAt DESC LIMIT 1"
     )
     suspend fun findLatestActiveForRecipient(recipient: String): OtpRecordEntity?
+
+    @Query("SELECT * FROM otp_records WHERE (recipientPhone = :recipient OR recipientEmail = :recipient) " +
+        "AND status = 'DISPATCHED' AND companyCode = :company AND projectId = :projectId " +
+        "AND organizationId = :organizationId ORDER BY createdAt DESC LIMIT 1")
+    suspend fun findScopedActive(recipient: String, company: String, projectId: String,
+        organizationId: String): OtpRecordEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(record: OtpRecordEntity)

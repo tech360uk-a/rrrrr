@@ -613,8 +613,13 @@ class GatewayRepository(
         val now = System.currentTimeMillis()
         val existingJob = database.smsJobDao().getById(jobOrLogId)
         val targetJob = if (existingJob != null) {
+            if (existingJob.status != SmsJobStatus.FAILED.name || existingJob.submittedAt != null) {
+                return OperationOutcome.Failure("Cannot retry an ambiguous or partly submitted message in place; review carrier outcome before creating a new send.")
+            }
             val newMax = maxOf(existingJob.maxRetries, existingJob.retryCount + 1)
-            database.smsJobDao().requeueJobForManualRetry(existingJob.id, newMax)
+            if (database.smsJobDao().requeueJobForManualRetry(existingJob.id, newMax) != 1) {
+                return OperationOutcome.Failure("Job state changed before it could be re-queued.")
+            }
             database.smsLogDao().updateDeliveryStatus(
                 id = existingJob.id,
                 deliveryStatus = "PENDING",
@@ -629,34 +634,7 @@ class GatewayRepository(
                 maxRetries = newMax
             )
         } else {
-            val offlineLog = database.smsLogDao().getById(jobOrLogId)
-                ?: return OperationOutcome.Failure("Message record not found.")
-            if (offlineLog.direction == "INBOUND") {
-                return OperationOutcome.Failure("Inbound messages cannot be retried as outbound SMS.")
-            }
-            val seg = SmsSegmentCalculator.analyze(offlineLog.messageBody)
-            val created = SmsJobEntity(
-                id = "retry-${UUID.randomUUID().toString().take(12)}",
-                remoteJobId = null,
-                idempotencyKey = "retry:${offlineLog.id}:$now",
-                recipient = offlineLog.recipient,
-                body = offlineLog.messageBody,
-                simSubscriptionId = offlineLog.simSubscriptionId,
-                simSlotIndex = null,
-                segmentCount = seg.segmentCount.coerceAtLeast(1),
-                isUnicode = seg.isUnicode,
-                priority = 1,
-                status = SmsJobStatus.QUEUED.name,
-                direction = "RETRY"
-            )
-            database.smsJobDao().upsert(created)
-            database.smsLogDao().updateDeliveryStatus(
-                id = offlineLog.id,
-                deliveryStatus = "PENDING",
-                errorReason = "Retrying as ${created.id}",
-                updatedAt = now
-            )
-            created
+            return OperationOutcome.Failure("No claimable job exists for this log; inspect carrier state and create a new send explicitly.")
         }
 
         logAudit(
@@ -683,7 +661,7 @@ class GatewayRepository(
         val now = System.currentTimeMillis()
         for (job in failed) {
             val newMax = maxOf(job.maxRetries, job.retryCount + 1)
-            database.smsJobDao().requeueJobForManualRetry(job.id, newMax)
+            if (database.smsJobDao().requeueJobForManualRetry(job.id, newMax) != 1) continue
             database.smsLogDao().updateDeliveryStatus(
                 id = job.id,
                 deliveryStatus = "PENDING",
@@ -715,12 +693,16 @@ class GatewayRepository(
     }
 
     suspend fun prioritizeQueuedJob(jobId: String): OperationOutcome<Unit> {
-        database.smsJobDao().updatePriority(jobId, 1)
+        if (database.smsJobDao().updatePriority(jobId, 1) != 1) {
+            return OperationOutcome.Failure("Only pending jobs can be prioritized.")
+        }
         return OperationOutcome.Success(Unit, "Job moved to High Priority.")
     }
 
     suspend fun cancelQueuedJob(jobId: String): OperationOutcome<Unit> {
-        database.smsJobDao().deleteById(jobId)
+        if (database.smsJobDao().deleteById(jobId) != 1) {
+            return OperationOutcome.Failure("Only queued, unclaimed jobs can be cancelled.")
+        }
         database.smsLogDao().updateDeliveryStatus(
             id = jobId,
             deliveryStatus = "CANCELLED",

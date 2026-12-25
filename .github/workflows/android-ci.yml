@@ -36,7 +36,8 @@ jobs:
             printf '### Android test failure (last 120 lines)\n```\n' >> "$GITHUB_STEP_SUMMARY"
             tail -n 120 android-test.log >> "$GITHUB_STEP_SUMMARY"
             printf '\n```\n' >> "$GITHUB_STEP_SUMMARY"
-            echo "::error title=Android test failure::$(tail -n 35 android-test.log | tr '\n' ' ' | cut -c 1-3800)"
+            echo "::error title=Android compile errors::$(grep -E '^e:|^error:' android-test.log | head -n 35 | tr '\n' ' ' | cut -c 1-3800)"
+            echo "::error title=Android test failure::$(tail -n 25 android-test.log | tr '\n' ' ' | cut -c 1-3800)"
           fi
           exit "$result"
 
