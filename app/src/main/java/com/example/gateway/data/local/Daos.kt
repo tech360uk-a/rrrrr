@@ -27,7 +27,7 @@ interface SmsJobDao {
 
     /** Bulk retries are restricted to failures occurring before any modem submission. */
     @Query("SELECT * FROM sms_jobs WHERE status = 'FAILED' AND submittedAt IS NULL ORDER BY acceptedAt DESC")
-    suspend fun getAllFailedOrUnknownJobs(): List<SmsJobEntity>
+    suspend fun getManualRetryablePreSubmissionFailures(): List<SmsJobEntity>
 
     @Query("UPDATE sms_jobs SET status = 'QUEUED', maxRetries = :newMaxRetries, " +
         "errorCode = NULL, errorMessage = NULL, nextRetryAt = NULL, syncedToServer = 0 " +

@@ -108,20 +108,26 @@ class SecurityHardeningRobolectricTest {
         val name = "security-migration-v7-${System.nanoTime()}"
         val path = context.getDatabasePath(name)
         try {
-            Room.databaseBuilder(context, AloGatewayDatabase::class.java, name).build().use { old ->
+            val old = Room.databaseBuilder(context, AloGatewayDatabase::class.java, name).build()
+            try {
                 assertTrue(old.smsJobDao().insertIfAbsent(job("migration-seed", "migration-scope")) != -1L)
+            } finally {
+                old.close()
             }
             // Simulate a real v7 file: the v8 schema adds only the sms_segments table.
             SQLiteDatabase.openDatabase(path.absolutePath, null, SQLiteDatabase.OPEN_READWRITE).use { raw ->
                 raw.execSQL("DROP TABLE sms_segments")
                 raw.version = 7
             }
-            Room.databaseBuilder(context, AloGatewayDatabase::class.java, name)
-                .addMigrations(AloGatewayDatabase.MIGRATION_7_8).build().use { upgraded ->
-                    assertEquals("migration-seed", upgraded.smsJobDao().getById("migration-seed")?.id)
-                    upgraded.smsSegmentDao().insert(listOf(SmsSegmentEntity("migration-seed", 0, 1, null, 42L)))
-                    assertEquals(1, upgraded.smsSegmentDao().getForJob("migration-seed").size)
-                }
+            val upgraded = Room.databaseBuilder(context, AloGatewayDatabase::class.java, name)
+                .addMigrations(AloGatewayDatabase.MIGRATION_7_8).build()
+            try {
+                assertEquals("migration-seed", upgraded.smsJobDao().getById("migration-seed")?.id)
+                upgraded.smsSegmentDao().insert(listOf(SmsSegmentEntity("migration-seed", 0, 1, null, 42L)))
+                assertEquals(1, upgraded.smsSegmentDao().getForJob("migration-seed").size)
+            } finally {
+                upgraded.close()
+            }
         } finally {
             context.deleteDatabase(name)
         }
@@ -150,7 +156,7 @@ class SecurityHardeningRobolectricTest {
         dao.insertIfAbsent(job("unknown", "scope:unknown").copy(status = SmsJobStatus.UNKNOWN.name,
             submittedAt = now - 1000, maxRetries = 5))
         assertTrue(dao.getRetryableFailedJobs(now).isEmpty())
-        assertTrue(dao.getAllFailedOrUnknownJobs().isEmpty())
+        assertTrue(dao.getManualRetryablePreSubmissionFailures().isEmpty())
         assertEquals(0, dao.claimForDispatch("radio-failed", now))
         assertEquals(0, dao.requeueJobForManualRetry("radio-failed", 6))
         assertEquals(0, dao.requeueJobForManualRetry("unknown", 6))

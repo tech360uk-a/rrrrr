@@ -654,14 +654,16 @@ class GatewayRepository(
     }
 
     suspend fun retryAllFailedJobs(): OperationOutcome<Int> {
-        val failed = database.smsJobDao().getAllFailedOrUnknownJobs()
+        val failed = database.smsJobDao().getManualRetryablePreSubmissionFailures()
         if (failed.isEmpty()) {
-            return OperationOutcome.Failure("No failed or unconfirmed messages to retry.")
+            return OperationOutcome.Failure("No safe pre-submission failures to retry; unconfirmed carrier outcomes require manual review.")
         }
         val now = System.currentTimeMillis()
+        var requeued = 0
         for (job in failed) {
             val newMax = maxOf(job.maxRetries, job.retryCount + 1)
             if (database.smsJobDao().requeueJobForManualRetry(job.id, newMax) != 1) continue
+            requeued++
             database.smsLogDao().updateDeliveryStatus(
                 id = job.id,
                 deliveryStatus = "PENDING",
@@ -674,9 +676,9 @@ class GatewayRepository(
             category = "RETRY",
             severity = AuditSeverity.INFO,
             title = "Batch retry triggered",
-            detail = "Re-queued ${failed.size} failed job(s); submitted $dispatched to SIM."
+            detail = "Re-queued $requeued safe pre-submission failure(s); submitted $dispatched to SIM."
         )
-        return OperationOutcome.Success(dispatched, "Retried ${failed.size} failed message(s); submitted $dispatched.")
+        return OperationOutcome.Success(dispatched, "Retried $requeued safe pre-submission failure(s); submitted $dispatched.")
     }
 
     suspend fun dispatchQueuedJobNow(jobId: String): OperationOutcome<SmsJobEntity> {
