@@ -101,6 +101,13 @@ data class GatewayConfig(
     val mqttLastPublishedAt: Long = 0L,
     val mqttLastPublishOk: Boolean? = null,
     val mqttLastError: String? = null,
+    /**
+     * True when at least one stored credential exists but could not be decrypted
+     * (invalidated Keystore key / corrupted ciphertext / legacy plaintext). Lets
+     * UI distinguish "re-enter after key loss" from "not configured yet" instead
+     * of silently presenting an empty configuration.
+     */
+    val credentialDecryptFailed: Boolean = false,
     val manualSimNumbers: Map<Int, String> = emptyMap()
 )
 
@@ -162,14 +169,23 @@ class GatewayPreferencesStore(
     }
 
     val configFlow: Flow<GatewayConfig> = context.gatewayDataStore.data.map { prefs ->
-        val rawToken = crypto.decrypt(prefs[Keys.ENC_DEVICE_TOKEN].orEmpty())
-        val rawSecret = crypto.decrypt(prefs[Keys.ENC_DEVICE_SECRET].orEmpty())
-        val rawApiKey = crypto.decrypt(prefs[Keys.ENC_PUBLIC_API_KEY].orEmpty())
-        val rawSecondaryKey = crypto.decrypt(prefs[Keys.ENC_SECONDARY_API_KEY].orEmpty())
-        val rawLocalKey = crypto.decrypt(prefs[Keys.ENC_LOCAL_API_KEY].orEmpty())
-        val rawE2ee = crypto.decrypt(prefs[Keys.ENC_E2EE_PASSPHRASE].orEmpty())
-        val rawMqttPass = crypto.decrypt(prefs[Keys.ENC_MQTT_PASSWORD].orEmpty())
-        val rawManualSims = crypto.decrypt(prefs[Keys.ENC_MANUAL_SIM_NUMBERS].orEmpty())
+        // Decryption failures are tracked separately from "not configured" so an
+        // invalidated Keystore key surfaces as credentialDecryptFailed rather than
+        // an apparently empty (valid) configuration.
+        var decryptFailed = false
+        fun dec(key: Preferences.Key<String>): String {
+            val result = crypto.decryptResult(prefs[key].orEmpty())
+            if (result.isFailure) decryptFailed = true
+            return result.getOrDefault("")
+        }
+        val rawToken = dec(Keys.ENC_DEVICE_TOKEN)
+        val rawSecret = dec(Keys.ENC_DEVICE_SECRET)
+        val rawApiKey = dec(Keys.ENC_PUBLIC_API_KEY)
+        val rawSecondaryKey = dec(Keys.ENC_SECONDARY_API_KEY)
+        val rawLocalKey = dec(Keys.ENC_LOCAL_API_KEY)
+        val rawE2ee = dec(Keys.ENC_E2EE_PASSPHRASE)
+        val rawMqttPass = dec(Keys.ENC_MQTT_PASSWORD)
+        val rawManualSims = dec(Keys.ENC_MANUAL_SIM_NUMBERS)
         val parsedManualSims = parseManualSimMap(rawManualSims)
         val authScheme = AuthHeaderScheme.fromStored(prefs[Keys.AUTH_HEADER_SCHEME])
         val statusName = prefs[Keys.ENROLLMENT_STATUS] ?: EnrollmentStatus.UNENROLLED.name
@@ -232,6 +248,7 @@ class GatewayPreferencesStore(
             mqttLastPublishedAt = prefs[Keys.MQTT_LAST_PUBLISHED_AT] ?: 0L,
             mqttLastPublishOk = prefs[Keys.MQTT_LAST_PUBLISH_OK],
             mqttLastError = prefs[Keys.MQTT_LAST_ERROR],
+            credentialDecryptFailed = decryptFailed,
             manualSimNumbers = parsedManualSims
         )
     }
@@ -293,7 +310,8 @@ class GatewayPreferencesStore(
     suspend fun purgeLegacyPlaintextCredentials() {
         context.gatewayDataStore.edit { prefs ->
             listOf(Keys.ENC_DEVICE_TOKEN, Keys.ENC_DEVICE_SECRET, Keys.ENC_PUBLIC_API_KEY,
-                Keys.ENC_LOCAL_API_KEY, Keys.ENC_E2EE_PASSPHRASE).forEach { key ->
+                Keys.ENC_SECONDARY_API_KEY, Keys.ENC_LOCAL_API_KEY, Keys.ENC_E2EE_PASSPHRASE,
+                Keys.ENC_MQTT_PASSWORD).forEach { key ->
                 if (prefs[key]?.startsWith("RAW:") == true) prefs.remove(key)
             }
         }

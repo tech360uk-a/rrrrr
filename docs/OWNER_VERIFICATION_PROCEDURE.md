@@ -74,3 +74,21 @@ Even after `verification_status = 'VERIFIED'`, `admin_authorized` remains `FALSE
 ## 6. Marketing Consent Suppression
 
 `marketing_consent` defaults to `FALSE`. Campaign dispatch jobs must check `consents` / `suppressions` and MUST exclude owner contacts unless a separate, timestamped, documented `MARKETING_CONSENT_UPDATED` audit entry records explicit opt-in consent.
+
+## 7. NestJS platform alignment (`platform/`)
+
+The independent platform backend implements the same model through its own
+protected configuration:
+
+- Set `OWNER_PHONES` (comma-separated E.164) in `platform/.env` on the server
+  only (mode 0600, never committed), then run
+  `docker compose exec backend npm run prisma:seed`. Contacts are stored as
+  SHA-256 hashes with status `PENDING_VERIFICATION` (only last-2 digits shown).
+- Verification is completed explicitly by a Super Admin in
+  Admin → Owner contacts → **Mark verified**, after the out-of-band checks in
+  §3 above, and lands in the immutable platform audit log
+  (`admin.owner_contact.verify`). Verification never grants roles by itself;
+  the §4 gate still applies to any privileged-role assignment.
+- The regression test in `GatewayCoreUnitTest`
+  (`android client sources and resources do not embed protected owner phone numbers`)
+  fails the build if a protected owner number reappears in `app/src/main/`.

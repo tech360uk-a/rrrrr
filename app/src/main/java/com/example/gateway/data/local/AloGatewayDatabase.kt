@@ -34,7 +34,9 @@ import com.example.gateway.calling.data.CallTimelineEventEntity
         SmsSegmentEntity::class
     ],
     version = 8,
-    exportSchema = false
+    // Schema JSON is exported to app/schemas (see room.schemaLocation in
+    // app/build.gradle.kts) and committed, so migration diffs are reviewable.
+    exportSchema = true
 )
 abstract class AloGatewayDatabase : RoomDatabase() {
     abstract fun smsJobDao(): SmsJobDao

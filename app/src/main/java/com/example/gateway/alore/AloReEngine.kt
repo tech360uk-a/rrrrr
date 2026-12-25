@@ -1,5 +1,6 @@
 package com.example.gateway.alore
 
+import com.example.BuildConfig
 import com.example.gateway.calling.domain.AloCallingEngine
 import com.example.gateway.data.local.BlueprintAnalysisEntity
 import kotlinx.coroutines.Dispatchers
@@ -116,7 +117,7 @@ class AloReEngine(
         sourceUrl: String
     ): Result<BlueprintAnalysisEntity> {
         val cleanUrl = sourceUrl.trim()
-        if (!AloCallingEngine.isAllowedProjectUrl(cleanUrl, allowPrivateLanHttp = true)) {
+        if (!AloCallingEngine.isAllowedProjectUrl(cleanUrl, allowPrivateLanHttp = BuildConfig.DEBUG)) {
             return Result.failure(
                 IllegalArgumentException("Enter a valid HTTPS repository/API URL or private LAN HTTP endpoint.")
             )

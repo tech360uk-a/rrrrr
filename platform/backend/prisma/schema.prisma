@@ -1,0 +1,521 @@
+// ALO Gateway cloud platform — PostgreSQL schema (Prisma).
+// Tenancy rule: every organization-owned row carries organizationId and every
+// service query is scoped by it (see services). Secret material is never stored
+// in plaintext: API keys, device tokens, pairing tokens and OTP codes are stored
+// as SHA-256 hashes; device secrets / webhook secrets / SMTP passwords are
+// stored AES-256-GCM encrypted (see src/common/security.ts).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  CUSTOMER
+  SUPER_ADMIN
+}
+
+enum MembershipRole {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+enum DeviceStatus {
+  ACTIVE
+  SUSPENDED
+  REVOKED
+}
+
+enum MessageStatus {
+  ACCEPTED
+  QUEUED
+  ASSIGNED
+  SENDING
+  SENT
+  DELIVERED
+  UNKNOWN
+  FAILED
+}
+
+enum MessageKind {
+  SMS
+  OTP
+}
+
+enum ConsentStatus {
+  UNKNOWN
+  OPTED_IN
+  OPTED_OUT
+}
+
+enum CampaignStatus {
+  DRAFT
+  SCHEDULED
+  RUNNING
+  PAUSED
+  COMPLETED
+  CANCELLED
+}
+
+enum OtpStatus {
+  DISPATCHED
+  VERIFIED
+  EXPIRED
+  FAILED
+}
+
+enum EmailStatus {
+  QUEUED
+  SENT
+  FAILED
+}
+
+model Plan {
+  id               String   @id @default(cuid())
+  name             String   @unique
+  monthlySmsQuota  Int      @default(1000)
+  monthlyEmailQuota Int     @default(1000)
+  maxDevices       Int      @default(5)
+  maxApiKeys       Int      @default(5)
+  maxContacts      Int      @default(10000)
+  priceCents       Int      @default(0)
+  isActive         Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  organizations    Organization[]
+}
+
+model User {
+  id           String       @id @default(cuid())
+  email          String     @unique
+  passwordHash   String
+  name           String?
+  role           UserRole   @default(CUSTOMER)
+  isActive       Boolean    @default(true)
+  lastLoginAt    DateTime?
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+  memberships    Membership[]
+  refreshTokens  RefreshToken[]
+  auditLogs      AuditLog[]
+  notifications  Notification[]
+
+  @@index([role])
+}
+
+model RefreshToken {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model Organization {
+  id        String   @id @default(cuid())
+  name      String
+  slug      String   @unique
+  planId    String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  plan      Plan?    @relation(fields: [planId], references: [id], onDelete: SetNull)
+  memberships Membership[]
+  apiKeys   ApiKey[]
+  devices   Device[]
+  pairingSessions PairingSession[]
+  enrollmentTokens EnrollmentToken[]
+  messages  Message[]
+  inboundMessages InboundMessage[]
+  contacts  Contact[]
+  contactGroups ContactGroup[]
+  templates Template[]
+  campaigns Campaign[]
+  suppressions Suppression[]
+  webhooks  Webhook[]
+  otpChallenges OtpChallenge[]
+  emailMessages EmailMessage[]
+  auditLogs AuditLog[]
+  notifications Notification[]
+
+  @@index([planId])
+}
+
+model Membership {
+  id             String         @id @default(cuid())
+  userId         String
+  organizationId String
+  role           MembershipRole @default(MEMBER)
+  createdAt      DateTime       @default(now())
+  user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, organizationId])
+  @@index([organizationId])
+}
+
+model ApiKey {
+  id             String    @id @default(cuid())
+  organizationId String
+  name           String
+  keyPrefix      String    // first chars only, for display (never the secret)
+  keyHash        String    @unique // SHA-256(secret)
+  scopes         String[]  // e.g. ["sms:send","otp:send","email:send","usage:read"]
+  isActive       Boolean   @default(true)
+  expiresAt      DateTime?
+  lastUsedAt     DateTime?
+  requestCount   Int       @default(0)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  createdById    String?
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+}
+
+model Device {
+  id              String       @id // client-generated deviceId (alo-and-…) echoed by the app
+  organizationId  String
+  name            String
+  model           String?
+  manufacturer    String?
+  androidVersion  String?
+  appVersion      String?
+  status          DeviceStatus @default(ACTIVE)
+  deviceTokenHash String?      @unique // SHA-256(deviceToken); null when revoked
+  deviceSecretEnc String?      // AES-256-GCM(deviceSecret), vault-encrypted
+  tokenExpiresAt  DateTime?
+  batteryPercent  Int?
+  isCharging      Boolean?
+  networkType     String?
+  signalDbm       Int?
+  queueDepth      Int?
+  lastHeartbeatAt DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  sims            SimInfo[]
+  messages        Message[]
+  inboundMessages InboundMessage[]
+
+  @@index([organizationId, status])
+}
+
+model SimInfo {
+  id             String  @id @default(cuid())
+  deviceId       String
+  subscriptionId Int
+  slotIndex      Int
+  carrierName    String?
+  countryIso     String?
+  mccMnc         String?
+  isRoaming      Boolean @default(false)
+  isEnabled      Boolean @default(true)
+  signalLevel    Int?
+  signalDbm      Int?
+  updatedAt      DateTime @updatedAt
+  device         Device  @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@unique([deviceId, subscriptionId])
+}
+
+model PairingSession {
+  id             String    @id @default(cuid())
+  organizationId String
+  tokenHash      String    @unique // SHA-256(single-use pairing token)
+  expiresAt      DateTime // short-lived (10 min at creation)
+  consumedAt     DateTime?
+  deviceId       String?   // set when consumed
+  createdById    String?
+  createdAt      DateTime  @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+}
+
+model EnrollmentToken {
+  id             String    @id @default(cuid())
+  organizationId String
+  tokenHash      String    @unique
+  label          String?
+  expiresAt      DateTime?
+  consumedAt     DateTime?
+  isActive       Boolean   @default(true)
+  createdAt      DateTime  @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+}
+
+model Message {
+  id              String        @id @default(cuid())
+  organizationId  String
+  kind            MessageKind   @default(SMS)
+  status          MessageStatus @default(QUEUED)
+  to              String
+  body            String
+  segmentCount    Int           @default(1)
+  assignedDeviceId String?
+  assignedAt      DateTime?
+  acceptedAt      DateTime      @default(now())
+  submittedAt     DateTime?
+  sentAt          DateTime?
+  deliveredAt     DateTime?
+  failedAt        DateTime?
+  errorCode       String?
+  errorMessage    String?
+  idempotencyKey  String?
+  campaignId      String?
+  contactId       String?
+  createdByApiKeyId String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  organization    Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  device          Device?       @relation(fields: [assignedDeviceId], references: [id], onDelete: SetNull)
+  campaign        Campaign?     @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  contact         Contact?      @relation(fields: [contactId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, status])
+  @@index([organizationId, createdAt])
+  @@index([assignedDeviceId, status])
+}
+
+model InboundMessage {
+  id             String   @id @default(cuid())
+  organizationId String
+  deviceId       String
+  messageId      String   // device-generated deterministic id (dedupe key)
+  from           String
+  body           String
+  subscriptionId Int?
+  slotIndex      Int?
+  receivedAt     DateTime
+  classification String   @default("STANDARD") // STANDARD | OPT_OUT | OPT_IN | HELP
+  createdAt      DateTime @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  device         Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@unique([deviceId, messageId])
+  @@index([organizationId, receivedAt])
+}
+
+model ContactGroup {
+  id             String    @id @default(cuid())
+  organizationId String
+  name           String
+  description    String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  contacts       Contact[]
+  campaigns      Campaign[]
+
+  @@unique([organizationId, name])
+}
+
+model Contact {
+  id             String        @id @default(cuid())
+  organizationId String
+  groupId        String?
+  name           String?
+  phone          String        // E.164
+  email          String?
+  consentStatus  ConsentStatus @default(UNKNOWN)
+  consentNote    String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  group          ContactGroup? @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  messages       Message[]
+
+  @@unique([organizationId, phone])
+  @@index([organizationId, groupId])
+}
+
+model Template {
+  id             String   @id @default(cuid())
+  organizationId String
+  name           String
+  subject        String?
+  body           String
+  channel        String   @default("sms")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  campaigns      Campaign[]
+
+  @@unique([organizationId, name])
+}
+
+model Campaign {
+  id             String         @id @default(cuid())
+  organizationId String
+  name           String
+  templateId     String?
+  groupId        String?
+  body           String?        // snapshot when no template
+  status         CampaignStatus @default(DRAFT)
+  scheduledAt    DateTime?
+  startedAt      DateTime?
+  completedAt    DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  template       Template?      @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  group          ContactGroup?  @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  messages       Message[]
+
+  @@index([organizationId, status])
+}
+
+model Suppression {
+  id             String   @id @default(cuid())
+  organizationId String
+  recipient      String   // E.164 phone
+  reason         String   @default("STOP") // STOP | MANUAL | PROVIDER
+  source         String   @default("INBOUND_SMS")
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, recipient])
+}
+
+model Webhook {
+  id             String   @id @default(cuid())
+  organizationId String
+  name           String
+  url            String   // HTTPS enforced at creation
+  secretEnc      String?  // AES-256-GCM(signing secret); returned once at creation
+  events         String[] // e.g. message.sent, message.received, message.failed
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  deliveries     WebhookDelivery[]
+
+  @@index([organizationId])
+}
+
+model WebhookDelivery {
+  id          String   @id @default(cuid())
+  webhookId   String
+  eventType   String
+  payload     String
+  httpStatus  Int?
+  success     Boolean
+  attempt     Int      @default(1)
+  responseNote String?
+  attemptedAt DateTime @default(now())
+  webhook     Webhook  @relation(fields: [webhookId], references: [id], onDelete: Cascade)
+
+  @@index([webhookId, attemptedAt])
+}
+
+model OtpChallenge {
+  id             String    @id @default(cuid())
+  organizationId String
+  recipient      String
+  channel        String    @default("sms") // sms | email
+  codeHash       String    // SHA-256(challengeId:code)
+  messageId      String?   // linked SMS Message when delivered by device
+  attempts       Int       @default(0)
+  maxAttempts    Int       @default(5)
+  status         OtpStatus @default(DISPATCHED)
+  expiresAt      DateTime
+  verifiedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, recipient, createdAt])
+}
+
+model EmailMessage {
+  id             String      @id @default(cuid())
+  organizationId String
+  to             String
+  subject        String
+  text           String
+  html           String?
+  status         EmailStatus @default(QUEUED)
+  errorMessage   String?
+  createdAt      DateTime    @default(now())
+  sentAt         DateTime?
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt])
+}
+
+model SmtpSettings {
+  id           String   @id @default("singleton")
+  host         String?
+  port         Int      @default(587)
+  username     String?
+  passwordEnc  String?  // AES-256-GCM; never returned in plaintext
+  fromEmail    String?
+  fromName     String?
+  useTls       Boolean  @default(true)
+  updatedAt    DateTime @updatedAt
+}
+
+model IntegrationSettings {
+  id                String   @id @default("singleton")
+  whatsappBridgeUrl String?
+  whatsappApiKeyEnc String?
+  updatedAt         DateTime @updatedAt
+}
+
+model AuditLog {
+  id             String   @id @default(cuid())
+  organizationId String?
+  userId         String?
+  actorType      String   // USER | API_KEY | DEVICE | SYSTEM | SUPER_ADMIN
+  action         String
+  entityType     String?
+  entityId       String?
+  detail         String?
+  ip             String?
+  createdAt      DateTime @default(now())
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  user           User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+  @@index([createdAt])
+}
+
+model Notification {
+  id             String   @id @default(cuid())
+  organizationId String?
+  userId         String?
+  title          String
+  body           String?
+  isRead         Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  user           User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, isRead])
+}
+
+model OwnerContact {
+  id              String    @id @default(cuid())
+  phoneHash       String    @unique // SHA-256(E.164); plaintext never stored in source/DB seed files
+  phoneLast2      String
+  label           String?
+  status          String    @default("PENDING_VERIFICATION") // PENDING_VERIFICATION | VERIFIED
+  verificationNote String?
+  verifiedAt      DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+}

@@ -118,11 +118,14 @@ class CallingRepository(
         if (name.isBlank()) {
             return OperationOutcome.Failure("Project name is required.")
         }
-        if (!AloCallingEngine.isAllowedProjectUrl(baseUrl, allowPrivateLanHttp)) {
-            return OperationOutcome.Failure("Project URL must use HTTPS (or RFC1918 LAN HTTP for self-hosted internal use).")
+        // The UI toggle can only widen acceptance in debug builds; production
+        // project/webhook URLs carrying credentials must be HTTPS regardless.
+        val lanHttpAllowed = allowPrivateLanHttp && com.example.BuildConfig.DEBUG
+        if (!AloCallingEngine.isAllowedProjectUrl(baseUrl, lanHttpAllowed)) {
+            return OperationOutcome.Failure("Project URL must use HTTPS (RFC1918 LAN HTTP is a debug-build-only allowance).")
         }
-        if (webhookUrl.isNotBlank() && !AloCallingEngine.isAllowedProjectUrl(webhookUrl, allowPrivateLanHttp)) {
-            return OperationOutcome.Failure("Webhook URL must be HTTPS or private internal LAN.")
+        if (webhookUrl.isNotBlank() && !AloCallingEngine.isAllowedProjectUrl(webhookUrl, lanHttpAllowed)) {
+            return OperationOutcome.Failure("Webhook URL must use HTTPS (RFC1918 LAN HTTP is a debug-build-only allowance).")
         }
 
         val rawKey = generateProjectKey()

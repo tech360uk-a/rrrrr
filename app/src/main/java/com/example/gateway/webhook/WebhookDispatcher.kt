@@ -8,6 +8,8 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -42,12 +44,20 @@ object WebhookEventTypes {
  */
 class WebhookDispatcher(
     private val webhookDao: WebhookDao,
-    private val crypto: KeystoreCryptoManager
+    private val crypto: KeystoreCryptoManager,
+    connectTimeoutSeconds: Long = 10,
+    readTimeoutSeconds: Long = 15,
+    writeTimeoutSeconds: Long = 15,
+    private val maxAttempts: Int = 3,
+    private val retryBaseDelayMs: Long = 1_000L,
+    httpClient: OkHttpClient? = null
 ) {
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
+    // Production builds the client from the timeouts above; tests may inject a
+    // client trusting a MockWebServer certificate (production code never does).
+    private val client: OkHttpClient = httpClient ?: OkHttpClient.Builder()
+        .connectTimeout(connectTimeoutSeconds, TimeUnit.SECONDS)
+        .readTimeout(readTimeoutSeconds, TimeUnit.SECONDS)
+        .writeTimeout(writeTimeoutSeconds, TimeUnit.SECONDS)
         .followRedirects(false)
         .followSslRedirects(false)
         .build()
@@ -111,14 +121,27 @@ class WebhookDispatcher(
         return deliverToEndpoint(endpoint, WebhookEventTypes.HEARTBEAT_ONLINE, payload)
     }
 
+    /**
+     * Delivers [payload] to one endpoint with bounded retries.
+     *
+     * Recording invariant (regression fix): **one attempt = exactly one delivery
+     * record**, written once after the HTTP exchange completes. HTTP failures keep
+     * their real status code; transport failures (timeout/connect/DNS) record a
+     * null code with a "Transport failure:" note. Retries happen only for transport
+     * failures and 5xx responses (4xx would fail identically), with exponential
+     * backoff; every attempt — including each retry — gets its own record, and the
+     * CloudEvent payload (and its id) is identical across attempts so receivers can
+     * dedupe. The secret is decrypted once; each attempt re-signs with its own
+     * timestamp.
+     */
     private suspend fun deliverToEndpoint(
         endpoint: WebhookEndpointEntity,
         eventType: String,
         payload: String
     ): Result<Int> {
-        val now = System.currentTimeMillis()
         if (!endpoint.url.startsWith("https://")) {
             val msg = "Blocked non-HTTPS webhook URL"
+            val now = System.currentTimeMillis()
             webhookDao.updateDeliveryOutcome(endpoint.id, null, msg, now)
             webhookDao.insertDelivery(
                 WebhookDeliveryEntity(
@@ -131,63 +154,76 @@ class WebhookDispatcher(
                     attemptedAt = now
                 )
             )
+            webhookDao.trimOldDeliveries()
             return Result.failure(IllegalArgumentException(msg))
         }
 
         val secret = crypto.decrypt(endpoint.encryptedSigningSecret)
-        val signature = if (secret.isNotBlank()) {
-            crypto.computeHmacSha256(secret, "$now.$payload")
-        } else {
-            ""
-        }
+        val safeMaxAttempts = maxAttempts.coerceIn(1, 5)
+        var lastFailure: Throwable = IllegalStateException("Webhook delivery failed")
 
-        val requestBuilder = Request.Builder()
-            .url(endpoint.url)
-            .post(payload.toRequestBody(jsonMediaType))
-            .header("Content-Type", "application/cloudevents+json; charset=utf-8")
-            .header("X-ALO-Event", eventType)
-            .header("X-ALO-Timestamp", now.toString())
-        if (signature.isNotBlank()) {
-            requestBuilder.header("X-ALO-Signature", "sha256=$signature")
-            requestBuilder.header("X-Webhook-Signature", signature)
-        }
-
-        return runCatching {
-            client.newCall(requestBuilder.build()).execute().use { response ->
-                val code = response.code
-                val ok = response.isSuccessful
-                val note = if (ok) "Delivered (HTTP $code)" else "HTTP $code ${response.message}"
-                webhookDao.updateDeliveryOutcome(endpoint.id, code, if (ok) null else note, now)
-                webhookDao.insertDelivery(
-                    WebhookDeliveryEntity(
-                        webhookId = endpoint.id,
-                        eventType = eventType,
-                        targetUrl = endpoint.url,
-                        httpStatus = code,
-                        success = ok,
-                        responseNote = note,
-                        attemptedAt = now
-                    )
-                )
-                webhookDao.trimOldDeliveries()
-                if (ok) code else throw IllegalStateException(note)
+        for (attempt in 1..safeMaxAttempts) {
+            val now = System.currentTimeMillis()
+            val signature = if (secret.isNotBlank()) {
+                crypto.computeHmacSha256(secret, "$now.$payload")
+            } else {
+                ""
             }
-        }.onFailure { ex ->
-            val err = ex.message ?: "Connection failed"
-            webhookDao.updateDeliveryOutcome(endpoint.id, null, err, now)
+            val requestBuilder = Request.Builder()
+                .url(endpoint.url)
+                .post(payload.toRequestBody(jsonMediaType))
+                .header("Content-Type", "application/cloudevents+json; charset=utf-8")
+                .header("X-ALO-Event", eventType)
+                .header("X-ALO-Timestamp", now.toString())
+            if (signature.isNotBlank()) {
+                requestBuilder.header("X-ALO-Signature", "sha256=$signature")
+                requestBuilder.header("X-Webhook-Signature", signature)
+            }
+
+            var httpCode: Int? = null
+            var responseMessage = ""
+            var transportError: String? = null
+            try {
+                client.newCall(requestBuilder.build()).execute().use { response ->
+                    httpCode = response.code
+                    responseMessage = response.message
+                }
+            } catch (ex: CancellationException) {
+                throw ex
+            } catch (ex: Exception) {
+                transportError = ex.message ?: ex.javaClass.simpleName
+            }
+
+            val ok = httpCode != null && httpCode in 200..299
+            val note = when {
+                transportError != null -> "Transport failure: $transportError"
+                ok -> "Delivered (HTTP $httpCode)"
+                else -> "HTTP $httpCode $responseMessage"
+            }
+            // Single authoritative record for this attempt.
+            webhookDao.updateDeliveryOutcome(endpoint.id, httpCode, if (ok) null else note, now)
             webhookDao.insertDelivery(
                 WebhookDeliveryEntity(
                     webhookId = endpoint.id,
                     eventType = eventType,
                     targetUrl = endpoint.url,
-                    httpStatus = null,
-                    success = false,
-                    responseNote = err,
+                    httpStatus = httpCode,
+                    success = ok,
+                    responseNote = note,
                     attemptedAt = now
                 )
             )
             webhookDao.trimOldDeliveries()
+
+            if (ok) return Result.success(httpCode!!)
+            lastFailure = IllegalStateException(note)
+            val retryable = transportError != null || (httpCode ?: 0) >= 500
+            if (!retryable || attempt == safeMaxAttempts) {
+                return Result.failure(lastFailure)
+            }
+            delay(retryBaseDelayMs * (1L shl (attempt - 1)))
         }
+        return Result.failure(lastFailure)
     }
 
     fun buildCloudEventJson(

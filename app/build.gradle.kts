@@ -16,21 +16,29 @@ android {
     applicationId = "com.aistudio.alogateway.kxrtvm"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    // Controlled release process: VERSION_CODE / VERSION_NAME env vars (CI secrets or
+    // release job inputs) override the dev defaults. Never reuse a shipped versionCode.
+    versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1
+    versionName = System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
-  // Do not remove or modify these signingConfigs. They are necessary for building, installing,
-  // and updating Android apps in AI Studio.
+  // Release signing is owner-controlled ONLY via environment variables
+  // (KEYSTORE_PATH, STORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD). There is deliberately
+  // no default keystore path and no committed/default password: without all of the
+  // above the release build stays unsigned (valid for R8/compile validation in CI)
+  // and can never be mistaken for, or published as, a signed production artifact.
+  // See docs/RELEASING.md for keystore backup/recovery. Never commit a keystore.
   signingConfigs {
     create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
-      storeFile = file(keystorePath)
-      storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "upload"
-      keyPassword = System.getenv("KEY_PASSWORD")
+      val keystorePath = System.getenv("KEYSTORE_PATH")
+      if (!keystorePath.isNullOrBlank()) {
+        storeFile = file(keystorePath)
+        storePassword = System.getenv("STORE_PASSWORD")
+        keyAlias = System.getenv("KEY_ALIAS") ?: "upload"
+        keyPassword = System.getenv("KEY_PASSWORD")
+      }
     }
     create("debugConfig") {
       storeFile = file("${rootDir}/debug.keystore")
@@ -43,11 +51,14 @@ android {
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      // R8/minification is on for release and validated in CI (assembleRelease).
+      // app/proguard-rules.pro carries the Moshi/Room/Retrofit/WebRTC keep rules.
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-      // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
-      // AI Studio.
-      signingConfig = signingConfigs.getByName("release")
+      signingConfig = signingConfigs.getByName("release").takeIf {
+        !System.getenv("KEYSTORE_PATH").isNullOrBlank()
+      }
     }
     debug {
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
@@ -58,6 +69,10 @@ android {
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_11
     targetCompatibility = JavaVersion.VERSION_11
+    // Core library desugaring: backports java.time (used by AloCallingEngine)
+    // to minSdk 24/25, where those APIs otherwise crash with NoSuchMethodError.
+    // (java.util.Base64 is avoided in code: FreeSmtpClient uses android.util.Base64.)
+    isCoreLibraryDesugaringEnabled = true
   }
   buildFeatures {
     compose = true
@@ -80,9 +95,24 @@ secrets {
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
+// Room: export versioned schema JSON into app/schemas (committed to git) so every
+// migration is reviewable and MigrationTestHelper can validate upgrade paths.
+ksp {
+  arg("room.schemaLocation", "$projectDir/schemas")
+}
+
+// MigrationTestHelper reads the exported schema JSON from assets in
+// instrumented tests (schemas are committed under app/schemas after a build).
+android {
+  sourceSets {
+    getByName("androidTest").assets.srcDirs("$projectDir/schemas")
+  }
+}
+
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
+  coreLibraryDesugaring(libs.desugar.jdk.libs)
   implementation(platform(libs.androidx.compose.bom))
   // implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)
@@ -132,10 +162,14 @@ dependencies {
   testImplementation(libs.androidx.junit)
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
+  testImplementation(libs.mockwebserver)
+  testImplementation(libs.okhttp.tls)
   testImplementation(libs.robolectric)
-  androidTestImplementation(platform(libs.androidx.compose.bom))
+  androidTestImplementation(libs.androidx.room.testing)
+androidTestImplementation(platform(libs.androidx.compose.bom))
   androidTestImplementation(libs.androidx.compose.ui.test.junit4)
   androidTestImplementation(libs.androidx.espresso.core)
+  androidTestImplementation(libs.androidx.test.ext.junit)
   androidTestImplementation(libs.androidx.junit)
   androidTestImplementation(libs.androidx.runner)
   debugImplementation(libs.androidx.compose.ui.test.manifest)

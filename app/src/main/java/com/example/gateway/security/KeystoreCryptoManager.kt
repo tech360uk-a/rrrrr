@@ -65,20 +65,55 @@ class KeystoreCryptoManager internal constructor(private val testKeyProvider: ((
         }
     }
 
-    fun decrypt(stored: String): String {
-        if (stored.isEmpty()) return ""
+    // Single-entry memo: DataStore re-emits the same ciphertext on unrelated
+    // preference changes, and configFlow mapping previously paid a Keystore IPC
+    // decrypt per credential per emission. Ciphertext equality is the cache key,
+    // so a rotated/replaced credential can never hit a stale entry.
+    private val cacheLock = Any()
+    @Volatile private var cachedCiphertext: String? = null
+    @Volatile private var cachedPlaintext: String = ""
+
+    /**
+     * Decrypts distinguishing three states callers must not conflate:
+     *  - success with "" (nothing stored),
+     *  - success with the plaintext (stored and readable), and
+     *  - failure (legacy RAW: value, malformed ciphertext, corrupted data, or an
+     *    invalidated/unavailable Keystore key) — surfaced via [Result.isFailure]
+     *    so UI/audit can say "stored credential unreadable" instead of the
+     *    misleading "not configured".
+     * Failure messages are fixed strings and never contain credential material.
+     */
+    fun decryptResult(stored: String): Result<String> {
+        if (stored.isEmpty()) return Result.success("")
         // Old test fallback values are never accepted as credentials in production.
-        if (stored.startsWith("RAW:")) return ""
+        if (stored.startsWith("RAW:")) {
+            return Result.failure(IllegalArgumentException("Legacy plaintext credential rejected"))
+        }
         val parts = stored.split(IV_SEPARATOR, limit = 2)
-        if (parts.size != 2) return ""
-        return runCatching {
+        if (parts.size != 2) {
+            return Result.failure(IllegalArgumentException("Malformed stored credential"))
+        }
+        synchronized(cacheLock) {
+            if (stored == cachedCiphertext) return Result.success(cachedPlaintext)
+        }
+        return try {
             val iv = Base64.decode(parts[0], Base64.NO_WRAP)
             val encryptedBytes = Base64.decode(parts[1], Base64.NO_WRAP)
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
-            String(cipher.doFinal(encryptedBytes), StandardCharsets.UTF_8)
-        }.getOrDefault("")
+            val plaintext = String(cipher.doFinal(encryptedBytes), StandardCharsets.UTF_8)
+            synchronized(cacheLock) {
+                cachedCiphertext = stored
+                cachedPlaintext = plaintext
+            }
+            Result.success(plaintext)
+        } catch (ex: Exception) {
+            Result.failure(IllegalStateException("Stored credential could not be decrypted", ex))
+        }
     }
+
+    /** Legacy-compatible wrapper: failure collapses to "" (see [decryptResult]). */
+    fun decrypt(stored: String): String = decryptResult(stored).getOrDefault("")
 
     fun computeHmacSha256(secret: String, payload: String): String {
         if (secret.isBlank()) return ""

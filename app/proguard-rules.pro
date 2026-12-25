@@ -12,8 +12,8 @@
 -keepattributes RuntimeVisibleAnnotations, RuntimeVisibleParameterAnnotations
 
 # Retrofit service interfaces
--keepinterface com.example.gateway.data.remote.AloGatewayApiService { *; }
--keepinterface com.example.gateway.calling.remote.AloCallingApiService { *; }
+-keep interface com.example.gateway.data.remote.AloGatewayApiService { *; }
+-keep interface com.example.gateway.calling.remote.AloCallingApiService { *; }
 -if interface * { @retrofit2.http.* <methods>; }
 -keep,allowobfuscation interface <1>
 -if interface * { @retrofit2.http.* <methods>; }

@@ -24,7 +24,10 @@ done
 [[ "${ALO_PRIMARY_DOMAIN}" =~ ^[A-Za-z0-9.-]+$ && "${ALO_GATEWAY_UPSTREAM_IP}" =~ ^[A-Za-z0-9.-]+$ ]] || {
   echo "ERROR: Invalid domain or tunnel host" >&2; exit 1
 }
-[[ "${ALO_GATEWAY_UPSTREAM_PORT}" =~ ^[0-9]+$ ]] && (( ALO_GATEWAY_UPSTREAM_PORT >= 1 && ALO_GATEWAY_UPSTREAM_PORT <= 65535 )) || {
+[[ "${ALO_GATEWAY_UPSTREAM_PORT}" =~ ^[0-9]+$ ]] || {
+  echo "ERROR: Invalid upstream port" >&2; exit 1
+}
+(( ALO_GATEWAY_UPSTREAM_PORT >= 1 && ALO_GATEWAY_UPSTREAM_PORT <= 65535 )) || {
   echo "ERROR: Invalid upstream port" >&2; exit 1
 }
 command -v docker >/dev/null 2>&1 || { echo "ERROR: docker is required." >&2; exit 1; }
@@ -33,6 +36,8 @@ command -v envsubst >/dev/null 2>&1 || { echo "ERROR: gettext-base (envsubst) is
 RENDERED_CONF="${SCRIPT_DIR}/nginx.rendered.conf"
 TMP_CONF="$(mktemp "${SCRIPT_DIR}/.nginx.XXXXXX")"
 trap 'rm -f "${TMP_CONF}"' EXIT
+# Single quotes are intentional: envsubst (not the shell) expands these variables.
+# shellcheck disable=SC2016
 envsubst '${ALO_GATEWAY_UPSTREAM_IP} ${ALO_GATEWAY_UPSTREAM_PORT}' < "${SCRIPT_DIR}/nginx.conf" > "${TMP_CONF}"
 docker run --rm --add-host host.docker.internal:host-gateway \
   -v "${TMP_CONF}:/etc/nginx/conf.d/default.conf:ro" nginx:1.27-alpine nginx -t

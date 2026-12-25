@@ -266,17 +266,103 @@ object AloCallingEngine {
     }
 
     /**
-     * Validates a project integration URL for private multi-project httpSMS-style binding.
-     * Allows HTTPS domains globally and private RFC1918 LAN HTTP URLs only when explicitly marked internal.
+     * Validates a project integration URL using structured URI parsing (never
+     * string-prefix matching, which lookalike hosts such as `192.168.evil.com`
+     * bypass). Rules:
+     *  - scheme must be https, or http only when [allowPrivateLanHttp] is true;
+     *  - embedded user-info (`user:pass@host`) is always rejected;
+     *  - https accepts any syntactically valid host (DNS/redirect safety is then
+     *    enforced by the HTTP client: redirects are disabled on credential-bearing
+     *    clients, and TLS hostname verification applies);
+     *  - http (dev-only LAN) accepts ONLY `localhost` or an IPv4/IPv6 *literal* in
+     *    a private range (10/8, 172.16/12, 192.168/16, fc00::/7). Hostnames are
+     *    rejected for http so a public name that merely starts with "10." or
+     *    "192.168." can never pass, and no DNS resolution happens here.
      */
     fun isAllowedProjectUrl(url: String, allowPrivateLanHttp: Boolean): Boolean {
-        val clean = url.trim().lowercase()
-        if (clean.startsWith("https://")) return clean.length > 8
-        if (!allowPrivateLanHttp || !clean.startsWith("http://")) return false
-        val host = clean.removePrefix("http://").substringBefore('/').substringBefore(':')
-        return host == "localhost" ||
-            host.startsWith("10.") ||
-            host.startsWith("192.168.") ||
-            Regex("^172\\.(1[6-9]|2\\d|3[0-1])\\..*").matches(host)
+        val clean = url.trim()
+        if (clean.isEmpty() || clean.any { it.isWhitespace() || it.isISOControl() }) return false
+        val uri = runCatching { java.net.URI(clean) }.getOrNull() ?: return false
+        val scheme = uri.scheme?.lowercase() ?: return false
+        if (uri.userInfo != null) return false
+        val host = uri.host?.lowercase()?.trimEnd('.') ?: return false
+        if (host.isEmpty()) return false
+        val port = uri.port
+        if (port != -1 && port !in 1..65535) return false
+
+        return when (scheme) {
+            "https" -> isValidHostSyntax(host)
+            "http" -> allowPrivateLanHttp && isPrivateHostLiteral(host)
+            else -> false
+        }
+    }
+
+    /** Syntactic host check for HTTPS: DNS name labels or an IP literal. */
+    private fun isValidHostSyntax(host: String): Boolean {
+        if (parseIpv4Literal(host) != null) return true
+        if (host.contains(':')) { // IPv6 literal (URI parser already validated brackets).
+            // Syntactic check only — deliberately no InetAddress/DNS resolution here.
+            return isValidIpv6Syntax(host)
+        }
+        if (host.length > 253) return false
+        return host.split('.').all { label ->
+            label.length in 1..63 &&
+                label.first().isLetterOrDigit() &&
+                label.last().isLetterOrDigit() &&
+                label.all { it.isLetterOrDigit() || it == '-' }
+        }
+    }
+
+    /** True only for localhost or IP literals inside RFC1918 /ULA ranges. */
+    private fun isPrivateHostLiteral(host: String): Boolean {
+        if (host == "localhost") return true
+        val ipv4 = parseIpv4Literal(host)
+        if (ipv4 != null) {
+            val (a, b) = ipv4
+            return a == 10 ||
+                (a == 172 && b in 16..31) ||
+                (a == 192 && b == 168)
+        }
+        if (host.contains(':')) { // IPv6 literal: unique-local fc00::/7 only
+            if (!isValidIpv6Syntax(host)) return false
+            val firstGroup = host.substringBefore(':')
+            if (firstGroup.isEmpty()) return false // "::..." starts at group 0, not ULA
+            val firstWord = firstGroup.toIntOrNull(16) ?: return false
+            return firstWord in 0xfc00..0xfdff
+        }
+        return false
+    }
+
+    /** Syntactic IPv6 check (groups of 1–4 hex digits, optional single "::"). */
+    private fun isValidIpv6Syntax(host: String): Boolean {
+        if (host.count { it == ':' } < 2) return false
+        val halves = host.split("::")
+        if (halves.size > 2) return false
+        fun validGroup(g: String): Boolean =
+            g.length in 1..4 && g.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+        val groups = halves.flatMap { half ->
+            if (half.isEmpty()) emptyList() else half.split(':')
+        }
+        if (halves.size == 1 && groups.size != 8) return false
+        if (halves.size == 2 && groups.size > 7) return false
+        return groups.all(::validGroup)
+    }
+
+    /**
+     * Strict dotted-quad parser: exactly 4 decimal octets, each 0–255, no leading
+     * zeros (except "0" itself). Returns (first, second) octets, or null when
+     * [host] is not an IPv4 literal — including lookalikes like "192.168.evil.com".
+     */
+    private fun parseIpv4Literal(host: String): Pair<Int, Int>? {
+        val parts = host.split('.')
+        if (parts.size != 4) return null
+        val octets = parts.map { part ->
+            if (part.isEmpty() || part.length > 3 || !part.all { it.isDigit() }) return null
+            if (part.length > 1 && part.startsWith("0")) return null
+            val value = part.toIntOrNull() ?: return null
+            if (value !in 0..255) return null
+            value
+        }
+        return octets[0] to octets[1]
     }
 }
