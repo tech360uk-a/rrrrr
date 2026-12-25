@@ -22,11 +22,11 @@
 
 ## Verification & Known External Blockers
 
-- **Android Compilation & Unit/Robolectric Tests**: Historical verification is recorded in [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md). The current remediation changes have not been built or tested in this environment (no JDK/Android SDK). Do not release without CI and device validation.
+- **Android Compilation & Unit/Robolectric Tests**: GitHub Actions [run 51716953452](https://github.com/tech360uk-a/rrrrr/actions/runs/51716953452) passed `testDebugUnitTest` and `assembleDebug` on commit `336fac2` and uploaded a debug APK. This sandbox has no JDK/Android SDK; no physical device, carrier, backend or deployment validation has occurred. Historical results in [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md) are not a release gate. Do not release on CI alone.
 - **External / Hardware Scope Not Executed in Build Sandbox**:
   - No separate backend CRM web repository exists in this workspace (endpoints are consumed over HTTPS/WSS or reachable through a trusted secure tunnel).
   - Real carrier SIM `SEND_SMS` / `DELIVERED` PDU transmission requires physical Android device + active SIM card.
-  - GitHub push and Ubuntu SSH deployment require operator credentials and target host access (see [`deploy/ubuntu/`](deploy/ubuntu/) and [`.github/workflows/android-ci.yml`](.github/workflows/android-ci.yml)).
+  - The branch is pushed and GitHub CI is green, but Ubuntu deployment requires a target host, secure tunnel to Android loopback, project credentials, and operator approval (see [`deploy/ubuntu/`](deploy/ubuntu/) and [`.github/workflows/android-ci.yml`](.github/workflows/android-ci.yml)).
 
 ## Quick Build
 
