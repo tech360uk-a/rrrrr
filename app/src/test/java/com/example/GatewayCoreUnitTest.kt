@@ -9,10 +9,14 @@ import com.example.gateway.calling.domain.CallingRole
 import com.example.gateway.calling.domain.CounselorDirectoryItem
 import com.example.gateway.calling.domain.CounselorPresence
 import com.example.gateway.calling.domain.NetworkQuality
+import com.example.gateway.calling.domain.PoolNumberRole
 import com.example.gateway.calling.domain.RoutingDecision
 import com.example.gateway.calling.domain.SlaStage
 import com.example.gateway.calling.domain.StudentCallContext
 import com.example.gateway.calling.domain.TurnIceServerConfig
+import com.example.gateway.calling.domain.WhatsAppPoolNumber
+import java.io.File
+import java.security.MessageDigest
 import com.example.gateway.data.local.SenderChannelEntity
 import com.example.gateway.data.local.SmsJobEntity
 import com.example.gateway.data.local.SmsJobStatus
@@ -143,19 +147,24 @@ class GatewayCoreUnitTest {
     }
 
     @Test
-    fun `student id validation and whatsapp 20-number pool match ALO rules`() {
+    fun `student id validation and server-driven whatsapp pool routing match ALO rules`() {
         assertTrue(AloCallingEngine.isValidStudentId("AE-20230000"))
         assertFalse(AloCallingEngine.isValidStudentId("AE-1234"))
         assertFalse(AloCallingEngine.isValidStudentId("STU-20230000"))
 
-        val pool = AloCallingEngine.defaultWhatsAppPool()
-        assertEquals(20, pool.size)
-        assertEquals("01805020100", pool[0].localNumber)
-        assertEquals("01805020101", pool[1].localNumber)
-        assertEquals("01805020119", pool.last().localNumber)
+        // Default client pool must stay empty (server-delivered configuration only).
+        assertTrue(AloCallingEngine.defaultWhatsAppPool().isEmpty())
 
-        val urgent = AloCallingEngine.selectOutboundPoolNumber(pool, "DHK-MAIN", isUrgentAfterHours = true)
-        assertEquals("01805020101", urgent?.localNumber)
+        val syntheticPool = listOf(
+            WhatsAppPoolNumber("+8801900000001", "01900000001", PoolNumberRole.MAIN_BRAND, "Main Brand Test", "HQ"),
+            WhatsAppPoolNumber("+8801900000002", "01900000002", PoolNumberRole.COO_URGENT_24_7, "Urgent Test Line", "HQ"),
+            WhatsAppPoolNumber("+8801900000003", "01900000003", PoolNumberRole.EMPLOYEE_POOL, "Branch Test Line", "DHK-MAIN")
+        )
+        val urgent = AloCallingEngine.selectOutboundPoolNumber(syntheticPool, "DHK-MAIN", isUrgentAfterHours = true)
+        assertEquals("01900000002", urgent?.localNumber)
+
+        val branchLine = AloCallingEngine.selectOutboundPoolNumber(syntheticPool, "DHK-MAIN", isUrgentAfterHours = false)
+        assertEquals("01900000003", branchLine?.localNumber)
     }
 
     @Test
@@ -865,5 +874,55 @@ class GatewayCoreUnitTest {
         assertTrue(qr.get(0, 0))
         assertTrue(qr.get(qr.size - 1, 0))
         assertTrue(qr.get(0, qr.size - 1))
+
+    fun `calling urgent hotline config validates server values and rejects missing or malformed numbers`() {
+        assertEquals("+8801900000009", AloCallingEngine.validateUrgentHotlineE164("01900000009"))
+        assertEquals("+8801900000009", AloCallingEngine.validateUrgentHotlineE164("8801900000009"))
+        assertEquals("+8801900000009", AloCallingEngine.validateUrgentHotlineE164("+8801900000009"))
+        assertEquals(null, AloCallingEngine.validateUrgentHotlineE164(null))
+        assertEquals(null, AloCallingEngine.validateUrgentHotlineE164("not-a-phone"))
+
+        assertFalse(AloCallingEngine.isCallingConfigValid(CallGovernancePolicy(callingEnabled = true, urgentHotlineE164 = null)))
+        assertTrue(AloCallingEngine.isCallingConfigValid(CallGovernancePolicy(callingEnabled = true, urgentHotlineE164 = "+8801900000009")))
+
+        val queuedNoConfig = AloCallingEngine.routeStudentCall(
+            student = StudentCallContext("AE-20260001", "Test", "DHK-MAIN", null, "NEW", "UK", "EN", ""),
+            callType = CallType.VOICE,
+            counselors = emptyList(),
+            policy = CallGovernancePolicy(urgentHotlineE164 = null),
+            nowMillis = ZonedDateTime.of(2026, 12, 4, 11, 0, 0, 0, ZoneId.of("Asia/Dhaka")).toInstant().toEpochMilli()
+        )
+        assertTrue(queuedNoConfig is RoutingDecision.Queued)
+        assertEquals(null, (queuedNoConfig as RoutingDecision.Queued).urgentHotlineNumber)
+    }
+
+    @Test
+    fun `android client sources and resources do not embed protected owner phone numbers`() {
+        // SHA-256 digests of normalized Bangladesh local owner numbers (never stored in plaintext).
+        val forbiddenDigests = setOf(
+            "9d4355d120d6b2c17fceffaa8324449793768376b4c3ea5c4da1a278dc217dca",
+            "401bde29a4056c3444036f66c275bfc85715759341662fdfe5cf7b5d49584e4e"
+        )
+        val phonePattern = Regex("(?:\\+?88)?(0?1[3-9]\\d{8})")
+        val sha256 = MessageDigest.getInstance("SHA-256")
+        val mainDir = listOf(File("src/main"), File("app/src/main")).firstOrNull { it.isDirectory }
+        assertTrue("Expected app/src/main directory to exist", mainDir != null)
+
+        val violations = mutableListOf<String>()
+        mainDir!!.walkTopDown()
+            .filter { it.isFile && (it.extension in setOf("kt", "java", "xml", "json", "properties", "txt", "html")) }
+            .forEach { file ->
+                val content = file.readText()
+                phonePattern.findAll(content).forEach { match ->
+                    val raw = match.groupValues[1]
+                    val normalizedLocal = if (raw.startsWith("0")) raw else "0$raw"
+                    val digest = sha256.digest(normalizedLocal.toByteArray()).joinToString("") { "%02x".format(it) }
+                    if (digest in forbiddenDigests) {
+                        violations += file.path
+                    }
+                }
+            }
+        assertTrue("Protected owner phone number found in client source/resources: $violations", violations.isEmpty())
+
     }
 }

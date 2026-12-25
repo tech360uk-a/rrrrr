@@ -264,6 +264,7 @@ fun CallingScreen(
                         isDhakaOpen = state.isDhakaOfficeOpen,
                         hasMic = hasMic,
                         hasCamera = hasCamera,
+                        urgentHotline = state.governancePolicy.urgentHotlineE164,
                         counselors = state.counselors,
                         onStudentIdChange = { studentId = it },
                         onStudentNameChange = { studentName = it },
@@ -461,6 +462,7 @@ private fun StudentCallPortalCard(
     isDhakaOpen: Boolean,
     hasMic: Boolean,
     hasCamera: Boolean,
+    urgentHotline: String?,
     counselors: List<com.example.gateway.calling.domain.CounselorDirectoryItem>,
     onStudentIdChange: (String) -> Unit,
     onStudentNameChange: (String) -> Unit,
@@ -491,7 +493,7 @@ private fun StudentCallPortalCard(
                 )
             }
             Text(
-                text = "Hours: Sat-Thu 10:00-18:00 Asia/Dhaka (Fri closed). 24/7 Urgent COO WhatsApp/Line: ${AloCallingEngine.ALO_COO_URGENT_LOCAL}",
+                text = "Hours: Sat-Thu 10:00-18:00 Asia/Dhaka (Fri closed). 24/7 Urgent Line: ${urgentHotline ?: "Available after server sync"}",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -755,9 +757,9 @@ private fun AdminGovernanceAndPoolCard(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text("20-Number WhatsApp Pool & SLA Rules", style = MaterialTheme.typography.titleMedium)
+                Text("WhatsApp Pool & SLA Rules", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    text = "Main: ${AloCallingEngine.ALO_MAIN_WHATSAPP_LOCAL} • COO 24/7 Urgent: ${AloCallingEngine.ALO_COO_URGENT_LOCAL} • Employee Pool: 01805020102-01805020119 (${state.whatsAppPool.size} total lines)",
+                    text = "Main: ${AloCallingEngine.ALO_MAIN_WHATSAPP_LOCAL} • Urgent Line: ${state.governancePolicy.urgentHotlineE164 ?: "Server-configured"} • Pool Lines Loaded: ${state.whatsAppPool.size}",
                     style = MonoLabelStyle,
                     color = CyanElectric
                 )

@@ -18,6 +18,8 @@ class AloNetworkClient {
         level = HttpLoggingInterceptor.Level.BASIC
         // Security: never log sensitive auth or signature headers
         redactHeader("Authorization")
+        redactHeader("X-API-Key")
+        redactHeader("X-ALO-Auth-Token")
         redactHeader("X-ALO-Signature")
         redactHeader("Cookie")
     }
@@ -56,6 +58,10 @@ class AloNetworkClient {
     fun updateBaseUrl(newBaseUrl: String) {
         currentBaseUrl = normalizedCrmUrl(newBaseUrl)
     }
+
+    /** Executes a hardened HTTP request without redirects or credential logging. */
+    fun newCall(request: okhttp3.Request): okhttp3.Call = okHttpClient.newCall(request)
+
 
     /** A separate client for absolute third-party URLs: no CRM interceptor or redirects. */
     fun newExternalClient(): OkHttpClient = OkHttpClient.Builder()
