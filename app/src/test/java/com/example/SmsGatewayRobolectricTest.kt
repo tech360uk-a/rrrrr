@@ -214,7 +214,7 @@ class SmsGatewayRobolectricTest {
         )
 
         assertEquals(1, db.senderChannelDao().getActiveOrdered().size)
-        assertNotNull(db.otpRecordDao().findLatestActiveForRecipient("+8801711000000"))
+        assertNotNull(db.otpRecordDao().findScopedActive("+8801711000000", "ALO_ENGLISH", "", ""))
         assertEquals(1, db.aiGatewayDao().getActive().size)
         assertEquals(1, db.blueprintAnalysisDao().observeAll().first().size)
     }

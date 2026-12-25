@@ -52,9 +52,6 @@ interface SmsJobDao {
     @Query("SELECT * FROM sms_jobs WHERE idempotencyScope = :scope AND idempotencyKey = :key LIMIT 1")
     suspend fun getByScopedIdempotencyKey(scope: String, key: String): SmsJobEntity?
 
-    @Query("SELECT * FROM sms_jobs WHERE idempotencyKey = :key LIMIT 1")
-    suspend fun getByIdempotencyKey(key: String): SmsJobEntity?
-
     @Query("SELECT COUNT(*) FROM sms_jobs WHERE status IN ('QUEUED', 'ACCEPTED', 'SUBMITTED', 'RATE_LIMITED')")
     fun observeQueueDepth(): Flow<Int>
 
@@ -254,12 +251,6 @@ interface SenderChannelDao {
 interface OtpRecordDao {
     @Query("SELECT * FROM otp_records ORDER BY createdAt DESC LIMIT 80")
     fun observeRecent(): Flow<List<OtpRecordEntity>>
-
-    @Query(
-        "SELECT * FROM otp_records WHERE (recipientPhone = :recipient OR recipientEmail = :recipient) " +
-            "AND status = 'DISPATCHED' ORDER BY createdAt DESC LIMIT 1"
-    )
-    suspend fun findLatestActiveForRecipient(recipient: String): OtpRecordEntity?
 
     @Query("SELECT * FROM otp_records WHERE (recipientPhone = :recipient OR recipientEmail = :recipient) " +
         "AND status = 'DISPATCHED' AND companyCode = :company AND projectId = :projectId " +
