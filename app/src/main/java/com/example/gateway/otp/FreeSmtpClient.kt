@@ -9,7 +9,6 @@ import java.io.OutputStreamWriter
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.charset.StandardCharsets
-import java.util.Base64
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 
@@ -74,9 +73,9 @@ object FreeSmtpClient {
 
                 sendLine(writer, "AUTH LOGIN")
                 expectCode(readSmtpResponse(reader), 334, "AUTH LOGIN")
-                sendLine(writer, Base64.getEncoder().encodeToString(config.username.toByteArray(StandardCharsets.UTF_8)))
+                sendLine(writer, android.util.Base64.encodeToString(config.username.toByteArray(StandardCharsets.UTF_8), android.util.Base64.NO_WRAP))
                 expectCode(readSmtpResponse(reader), 334, "AUTH USER")
-                sendLine(writer, Base64.getEncoder().encodeToString(config.password.toByteArray(StandardCharsets.UTF_8)))
+                sendLine(writer, android.util.Base64.encodeToString(config.password.toByteArray(StandardCharsets.UTF_8), android.util.Base64.NO_WRAP))
                 expectCode(readSmtpResponse(reader), 235, "AUTH PASS")
 
                 val cleanFrom = config.fromEmail.ifBlank { config.username }.trim()
