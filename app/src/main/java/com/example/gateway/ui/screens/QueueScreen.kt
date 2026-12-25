@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ScheduleSend
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Inbox
@@ -65,9 +66,13 @@ fun QueueScreen(
     state: GatewayUiState,
     onSendTestSms: (recipient: String, body: String, simSubId: Int?) -> Unit,
     onQueueDbTask: (recipient: String, body: String, simSubId: Int?) -> Unit,
+    onRetryJob: (jobOrLogId: String) -> Unit = {},
+    onRetryAllFailed: () -> Unit = {},
+    onOpenDispatchConsole: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Delivery Reports, 1 = Outbound, 2 = Inbound, 3 = Offline Logs, 4 = Audit
+    var reportFilter by rememberSaveable { mutableStateOf(DeliveryReportFilter.ALL) }
     var showComposer by rememberSaveable { mutableStateOf(false) }
     var testRecipient by rememberSaveable { mutableStateOf("") }
     var testBody by rememberSaveable { mutableStateOf("") }
@@ -76,44 +81,64 @@ fun QueueScreen(
     val segmentInfo = SmsSegmentCalculator.analyze(testBody)
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("queue_and_reports_list"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                SectionTitle(
-                    title = "Message Queue & Logs",
-                    subtitle = if (state.config.isGatewayRunning) {
-                        "DB Watcher Active • Watching sms_jobs table"
-                    } else {
-                        "DB Watcher Paused • Start Gateway to auto-dispatch"
-                    },
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                StatusPill(
-                    label = if (state.config.isGatewayRunning) "WATCHING DB" else "PAUSED",
-                    toneColor = if (state.config.isGatewayRunning) EmeraldSignal else AmberTelemetry
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                OutlinedButton(
-                    onClick = { showComposer = !showComposer },
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("toggle_test_sms_composer")
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = if (showComposer) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                    SectionTitle(
+                        title = "Delivery Reports & Queue",
+                        subtitle = if (state.config.isGatewayRunning) {
+                            "DB Watcher Active • Real-time carrier callbacks"
+                        } else {
+                            "DB Watcher Paused • Start Gateway for auto-dispatch"
+                        },
+                        modifier = Modifier.weight(1f)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Test SIM")
+                    Spacer(modifier = Modifier.width(8.dp))
+                    StatusPill(
+                        label = if (state.config.isGatewayRunning) "WATCHING DB" else "PAUSED",
+                        toneColor = if (state.config.isGatewayRunning) EmeraldSignal else AmberTelemetry
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = onOpenDispatchConsole,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("open_dispatch_console_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Dispatch Console")
+                    }
+                    OutlinedButton(
+                        onClick = { showComposer = !showComposer },
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("toggle_test_sms_composer")
+                    ) {
+                        Icon(
+                            imageVector = if (showComposer) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Quick Test")
+                    }
                 }
             }
         }
@@ -230,24 +255,31 @@ fun QueueScreen(
                 FilterChip(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    label = { Text("Outbound (${state.jobs.size})") },
-                    modifier = Modifier.testTag("filter_outbound_tab")
+                    leadingIcon = { Icon(Icons.Default.Assessment, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    label = { Text("Delivery Reports") },
+                    modifier = Modifier.testTag("filter_delivery_reports_tab")
                 )
                 FilterChip(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    label = { Text("Inbound (${state.inboundSms.size})") },
-                    modifier = Modifier.testTag("filter_inbound_tab")
+                    label = { Text("Outbound (${state.jobs.size})") },
+                    modifier = Modifier.testTag("filter_outbound_tab")
                 )
                 FilterChip(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    label = { Text("Offline Logs (${state.smsLogs.size})") },
-                    modifier = Modifier.testTag("filter_offline_logs_tab")
+                    label = { Text("Inbound (${state.inboundSms.size})") },
+                    modifier = Modifier.testTag("filter_inbound_tab")
                 )
                 FilterChip(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
+                    label = { Text("Offline Logs (${state.smsLogs.size})") },
+                    modifier = Modifier.testTag("filter_offline_logs_tab")
+                )
+                FilterChip(
+                    selected = selectedTab == 4,
+                    onClick = { selectedTab = 4 },
                     label = { Text("Audit (${state.auditLogs.size})") },
                     modifier = Modifier.testTag("filter_audit_tab")
                 )
@@ -256,12 +288,23 @@ fun QueueScreen(
 
         when (selectedTab) {
             0 -> {
+                deliveryReportsTabContent(
+                    state = state,
+                    filter = reportFilter,
+                    onSelectFilter = { reportFilter = it },
+                    onRetryJob = onRetryJob,
+                    onRetryAllFailed = onRetryAllFailed,
+                    onOpenDispatchConsole = onOpenDispatchConsole
+                )
+            }
+
+            1 -> {
                 if (state.jobs.isEmpty()) {
                     item {
                         EmptyQueueCard(
                             icon = Icons.Default.Sms,
                             title = "No SMS jobs queued yet",
-                            description = "Start the gateway relay to poll jobs from ALO Labs, or use Test SIM above to verify carrier delivery reports."
+                            description = "Start the gateway relay to poll jobs from ALO Labs, or open the Dispatch Console to batch queue SMS."
                         )
                     }
                 } else {
@@ -271,7 +314,7 @@ fun QueueScreen(
                 }
             }
 
-            1 -> {
+            2 -> {
                 if (state.inboundSms.isEmpty()) {
                     item {
                         EmptyQueueCard(
@@ -287,7 +330,7 @@ fun QueueScreen(
                 }
             }
 
-            2 -> {
+            3 -> {
                 if (state.smsLogs.isEmpty()) {
                     item {
                         EmptyQueueCard(
