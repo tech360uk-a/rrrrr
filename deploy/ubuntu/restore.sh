@@ -26,7 +26,7 @@ fi
 members="$(tar -tzf "${ARCHIVE}")"
 while IFS= read -r member; do
   case "${member}" in
-    /*|..|./..|*../*|../*|*/..|*/../*)
+    /*|..|*../*|*/..)
       echo "ERROR: unsafe archive member '${member}'; refusing to restore." >&2
       exit 1
       ;;

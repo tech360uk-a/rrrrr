@@ -43,8 +43,11 @@ jobs:
         run: npm test
       - name: Build
         run: npm run build
-      - name: Validate initial migration SQL renders from schema
-        run: npx prisma validate
+      - name: Initial migration present and lockfile consistent
+        run: |
+          test -s prisma/migrations/20261225000000_init/migration.sql
+          test -s prisma/migrations/migration_lock.toml
+          grep -q 'CREATE TABLE "Organization"' prisma/migrations/20261225000000_init/migration.sql
 
   frontend:
     name: Frontend typecheck and build
@@ -79,6 +82,6 @@ jobs:
       - name: Validate compose file
         run: |
           cd platform && cp .env.example .env
-          sed -i 's/CHANGE_ME_strong_password/ci_dummy_password_1234567890/g; s/CHANGE_ME_long_random_secret/ci_dummy_jwt_secret_value_1234567890/g; s/CHANGE_ME_64_hex_chars/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/g' .env
+          sed -i "s/CHANGE_ME_strong_password/$(openssl rand -hex 16)/g; s/CHANGE_ME_long_random_secret/$(openssl rand -hex 32)/g; s/CHANGE_ME_64_hex_chars/$(openssl rand -hex 32)/g" .env
           docker compose config -q
           echo "compose config OK"

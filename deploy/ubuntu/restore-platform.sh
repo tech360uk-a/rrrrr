@@ -37,10 +37,11 @@ else
   echo "WARNING: no .sha256 sidecar found for ${DUMP}; proceeding on gzip integrity only." >&2
 fi
 
-# shellcheck disable=SC1090
-set -a; source "${ENV_FILE}"; set +a
-PG_USER="${POSTGRES_USER:-alo_gateway}"
-PG_DB="${POSTGRES_DB:-alo_gateway}"
+# Parse only the needed values instead of sourcing the env file as shell.
+pg_user="$(grep -E '^POSTGRES_USER=' "${ENV_FILE}" 2>/dev/null | tail -n 1 | cut -d= -f2- || true)"
+pg_db="$(grep -E '^POSTGRES_DB=' "${ENV_FILE}" 2>/dev/null | tail -n 1 | cut -d= -f2- || true)"
+PG_USER="${pg_user:-alo_gateway}"
+PG_DB="${pg_db:-alo_gateway}"
 psql_in() {
   docker compose -f "${COMPOSE_FILE}" exec -T postgres psql -U "${PG_USER}" -v ON_ERROR_STOP=1 "$@"
 }
@@ -63,7 +64,7 @@ load_dump() {
 if [[ "${CONFIRM_RESTORE:-}" == "restore-production" && "${FORCE_DB_RESTORE:-false}" == "true" ]]; then
   echo "PRODUCTION RESTORE requested for database ${PG_DB}."
   SAFETY_DIR="${PLATFORM_DIR}/backups"
-  mkdir -p -m 700 "${SAFETY_DIR}"
+  install -d -m 700 "${SAFETY_DIR}"
   SAFETY="${SAFETY_DIR}/db-pre-restore-$(date -u +%Y%m%dT%H%M%SZ).sql.gz"
   docker compose -f "${COMPOSE_FILE}" exec -T postgres \
     pg_dump -U "${PG_USER}" -d "${PG_DB}" --clean --if-exists | gzip -9 > "${SAFETY}.tmp.$$"
@@ -79,8 +80,10 @@ fi
 # --- Isolated restore test (default) ---
 TEST_DB="alo_gateway_restore_test"
 echo "Isolated restore test into ${TEST_DB} (production database untouched)…"
-psql_in -Atc "SELECT 1 FROM pg_database WHERE datname='${TEST_DB}';" | grep -q 1 \
-  && psql_in -Atc "DROP DATABASE ${TEST_DB};" || true
+db_exists="$(psql_in -Atc "SELECT 1 FROM pg_database WHERE datname='${TEST_DB}';")"
+if grep -q 1 <<<"${db_exists}"; then
+  psql_in -Atc "DROP DATABASE ${TEST_DB};"
+fi
 psql_in -Atc "CREATE DATABASE ${TEST_DB};"
 if ! load_dump "${TEST_DB}"; then
   echo "ERROR: dump failed to load into the isolated test database." >&2

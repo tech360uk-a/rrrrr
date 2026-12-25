@@ -32,6 +32,31 @@ class AloNetworkClient {
         .followSslRedirects(false)
         .build()
 
+    /**
+     * The shared CRM OkHttpClient (logging interceptor with redacted auth
+     * headers, redirects disabled). Exposed for one-off authenticated probes
+     * (GatewayRepository's backend auth check) so they inherit exactly the same
+     * transport policy as Retrofit calls instead of building ad-hoc clients.
+     */
+    val httpClient: OkHttpClient get() = okHttpClient
+
+    /** Last base URL registered via [updateBaseUrl], normalized; null until set. */
+    @Volatile
+    var currentBaseUrl: String? = null
+        private set
+
+    /**
+     * Records the CRM base URL after backend-auth settings change. Retrofit
+     * services are created per call ([apiFor] snapshots its argument), so there
+     * is no cached service to invalidate; this validates the URL eagerly
+     * (HTTPS, no credentials/query/fragment) so a bad URL fails here with a
+     * clear error instead of on the next request, and remembers it for callers
+     * that need the current destination.
+     */
+    fun updateBaseUrl(newBaseUrl: String) {
+        currentBaseUrl = normalizedCrmUrl(newBaseUrl)
+    }
+
     /** A separate client for absolute third-party URLs: no CRM interceptor or redirects. */
     fun newExternalClient(): OkHttpClient = OkHttpClient.Builder()
         .followRedirects(false)

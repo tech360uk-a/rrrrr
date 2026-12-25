@@ -1,0 +1,22 @@
+# Gitleaks configuration. Extends the default ruleset with narrowly-scoped
+# allowlists for documented placeholders and obviously-fake test fixtures.
+# Production code, config, and docs are always scanned; only the literal
+# fake values below are exempted (they are public source, not credentials).
+title = "ALO Gateway secret scan"
+
+[extend]
+useDefault = true
+
+[[allowlist]]
+description = "Placeholders in .env.example templates (literal CHANGE_ME values, replaced at deploy time)"
+stopwords = ["CHANGE_ME"]
+
+[[allowlist]]
+description = "Obvious fake credentials used only in unit/Robolectric test fixtures"
+stopwords = [
+  "sk-test",
+  "wrong-key-12345",
+  "super-secret",
+  "test-signing-secret",
+  "should-not-persist",
+]
