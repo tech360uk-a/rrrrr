@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.net.Uri
 import android.telephony.SmsManager
 import androidx.core.content.ContextCompat
 import com.example.gateway.data.local.AuditLogDao
@@ -17,8 +18,11 @@ import com.example.gateway.data.local.SmsJobEntity
 import com.example.gateway.data.local.SmsJobStatus
 import com.example.gateway.data.local.SmsLogDao
 import com.example.gateway.data.local.SmsLogEntity
+import com.example.gateway.data.local.SmsSegmentEntity
+import com.example.gateway.data.local.SmsSegmentDao
 import com.example.gateway.security.GatewayPreferencesStore
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
 
 class SmsDispatcher(
     private val context: Context,
@@ -27,6 +31,7 @@ class SmsDispatcher(
     private val auditLogDao: AuditLogDao,
     private val prefsStore: GatewayPreferencesStore,
     private val smsLogDao: SmsLogDao? = null,
+    private val smsSegmentDao: SmsSegmentDao,
     private val permissionChecker: SmsPermissionChecker = PermissionManager(context)
 ) {
     companion object {
@@ -51,8 +56,31 @@ class SmsDispatcher(
         }
     }
 
+    private val dispatchMutex = Mutex()
+
     suspend fun dispatchJob(job: SmsJobEntity): SmsJobStatus {
+        dispatchMutex.lock()
+        try {
+            return dispatchLocked(job)
+        } finally {
+            dispatchMutex.unlock()
+        }
+    }
+
+    private suspend fun dispatchLocked(requestedJob: SmsJobEntity): SmsJobStatus {
         val now = System.currentTimeMillis()
+        // UI actions and remote callers may hold stale snapshots. Never overwrite an already
+        // claimed or ambiguous outcome with a preflight failure (or manufacture a PENDING log).
+        val job = smsJobDao.getById(requestedJob.id) ?: return SmsJobStatus.UNKNOWN
+        val eligible = when (job.status) {
+            SmsJobStatus.QUEUED.name, SmsJobStatus.ACCEPTED.name ->
+                job.scheduledAt == null || job.scheduledAt <= now
+            SmsJobStatus.RATE_LIMITED.name -> job.nextRetryAt != null && job.nextRetryAt <= now
+            SmsJobStatus.FAILED.name -> job.submittedAt == null && job.retryCount < job.maxRetries &&
+                (job.nextRetryAt == null || job.nextRetryAt <= now)
+            else -> false
+        }
+        if (!eligible) return SmsJobStatus.UNKNOWN
         smsLogDao?.insertLog(
             SmsLogEntity(
                 id = job.id,
@@ -132,6 +160,20 @@ class SmsDispatcher(
         }
 
         val resolvedSubId = resolveSubscriptionId(job.simSubscriptionId, config.preferredSimSubscriptionId)
+        if (job.simSubscriptionId != null && resolvedSubId != job.simSubscriptionId) {
+            smsJobDao.updateLifecycleStatus(job.id, SmsJobStatus.FAILED.name,
+                errorCode = "SIM_UNAVAILABLE", errorMessage = "Assigned SIM is disabled or unavailable",
+                retryCount = job.maxRetries)
+            return SmsJobStatus.FAILED
+        }
+        val simLimit = simConfigDao.getAllSync().firstOrNull { it.subscriptionId == resolvedSubId }?.perMinuteLimit
+        if (resolvedSubId != null && simLimit != null &&
+            smsJobDao.countSimSubmissionsSince(resolvedSubId, now - 60_000L) >= simLimit) {
+            smsJobDao.updateLifecycleStatus(job.id, SmsJobStatus.RATE_LIMITED.name,
+                errorCode = "SIM_RATE_LIMIT", errorMessage = "Assigned SIM rate limit reached",
+                retryCount = job.retryCount, nextRetryAt = now + 60_000L)
+            return SmsJobStatus.RATE_LIMITED
+        }
         val smsManager = obtainSmsManager(resolvedSubId)
         if (smsManager == null) {
             smsJobDao.updateLifecycleStatus(
@@ -146,16 +188,23 @@ class SmsDispatcher(
             return SmsJobStatus.FAILED
         }
 
+        // Claim before any irreversible radio call. A crash leaves IN_FLIGHT for manual review,
+        // rather than blindly resending an SMS whose radio outcome is unknown.
+        if (smsJobDao.claimForDispatch(job.id, now, resolvedSubId) != 1) return SmsJobStatus.UNKNOWN
         return runCatching {
             val parts = smsManager.divideMessage(job.body)
             val totalParts = parts.size.coerceAtLeast(1)
             val sentIntents = ArrayList<PendingIntent>(totalParts)
             val deliveryIntents = ArrayList<PendingIntent>(totalParts)
+            smsSegmentDao.insert((0 until totalParts).map { index ->
+                SmsSegmentEntity(job.id, index, totalParts, resolvedSubId, now)
+            })
 
             for (index in 0 until totalParts) {
                 val requestBase = (job.id.hashCode() and 0x00FFFFFF) * 31 + index
                 val sentIntent = Intent(context, SmsStatusReceiver::class.java).apply {
                     action = ACTION_SMS_SENT
+                    data = Uri.parse("alo-sms://${job.id}/$index/sent")
                     putExtra(EXTRA_JOB_ID, job.id)
                     putExtra(EXTRA_PART_INDEX, index)
                     putExtra(EXTRA_TOTAL_PARTS, totalParts)
@@ -163,16 +212,13 @@ class SmsDispatcher(
                 }
                 val deliveredIntent = Intent(context, SmsStatusReceiver::class.java).apply {
                     action = ACTION_SMS_DELIVERED
+                    data = Uri.parse("alo-sms://${job.id}/$index/delivered")
                     putExtra(EXTRA_JOB_ID, job.id)
                     putExtra(EXTRA_PART_INDEX, index)
                     putExtra(EXTRA_TOTAL_PARTS, totalParts)
                     putExtra(EXTRA_SIM_SUB_ID, resolvedSubId ?: -1)
                 }
-                val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
-                } else {
-                    PendingIntent.FLAG_UPDATE_CURRENT
-                }
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 sentIntents.add(PendingIntent.getBroadcast(context, requestBase, sentIntent, flags))
                 deliveryIntents.add(PendingIntent.getBroadcast(context, requestBase + 100_000, deliveredIntent, flags))
             }
@@ -195,17 +241,8 @@ class SmsDispatcher(
                 )
             }
 
-            smsJobDao.updateLifecycleStatus(
-                id = job.id,
-                status = SmsJobStatus.SUBMITTED.name,
-                submittedAt = now,
-                errorCode = null,
-                errorMessage = null,
-                retryCount = job.retryCount,
-                nextRetryAt = null,
-                syncedToServer = false
-            )
-            smsLogDao?.updateDeliveryStatus(
+            val markedSubmitted = smsJobDao.markSubmittedIfInFlight(job.id) == 1
+            if (markedSubmitted) smsLogDao?.updateDeliveryStatus(
                 id = job.id,
                 deliveryStatus = "SUBMITTED",
                 errorReason = null,
@@ -219,7 +256,7 @@ class SmsDispatcher(
                     detail = "Job ${job.id.take(8)} (${parts.size} seg) -> ${job.recipient} via subId=${resolvedSubId ?: "default"}"
                 )
             )
-            broadcastStatusUpdate(
+            if (markedSubmitted) broadcastStatusUpdate(
                 context,
                 job.id,
                 SmsJobStatus.SUBMITTED.name,
@@ -227,26 +264,16 @@ class SmsDispatcher(
             )
             SmsJobStatus.SUBMITTED
         }.getOrElse { ex ->
-            val nextRetry = now + SmsSegmentCalculator.computeRetryBackoffMillis(job.retryCount)
-            val errMsg = ex.message ?: "SmsManager threw an exception"
-            smsJobDao.updateLifecycleStatus(
-                id = job.id,
-                status = SmsJobStatus.FAILED.name,
-                errorCode = "MODEM_EXCEPTION",
-                errorMessage = errMsg,
-                retryCount = job.retryCount + 1,
-                nextRetryAt = nextRetry,
-                syncedToServer = false
-            )
+            val errMsg = ex.message ?: "Submission failed; radio outcome unknown"
+            if (smsJobDao.markSubmissionUncertainIfInFlight(job.id, errMsg) != 1) {
+                return@getOrElse SmsJobStatus.UNKNOWN // A callback has already recorded a definitive result.
+            }
             smsLogDao?.updateDeliveryStatus(
                 id = job.id,
-                deliveryStatus = "FAILED",
+                deliveryStatus = "UNKNOWN",
                 errorReason = errMsg,
                 updatedAt = now
             )
-            if (resolvedSubId != null) {
-                simConfigDao.incrementFailed(resolvedSubId, now)
-            }
             auditLogDao.insert(
                 AuditLogEntity(
                     category = "DISPATCH",
@@ -255,8 +282,8 @@ class SmsDispatcher(
                     detail = "Job ${job.id.take(8)}: ${ex.message}"
                 )
             )
-            broadcastStatusUpdate(context, job.id, SmsJobStatus.FAILED.name, errMsg)
-            SmsJobStatus.FAILED
+            broadcastStatusUpdate(context, job.id, SmsJobStatus.UNKNOWN.name, errMsg)
+            SmsJobStatus.UNKNOWN
         }
     }
 

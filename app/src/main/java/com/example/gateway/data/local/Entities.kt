@@ -7,7 +7,7 @@ import androidx.room.PrimaryKey
 @Entity(
     tableName = "sms_jobs",
     indices = [
-        Index(value = ["idempotencyKey"], unique = true),
+        Index(value = ["idempotencyScope", "idempotencyKey"], unique = true),
         Index(value = ["status"]),
         Index(value = ["acceptedAt"])
     ]
@@ -16,6 +16,8 @@ data class SmsJobEntity(
     @PrimaryKey val id: String,
     val remoteJobId: String?,
     val idempotencyKey: String,
+    val idempotencyScope: String = "LEGACY",
+    val payloadFingerprint: String = "",
     val recipient: String,
     val body: String,
     val simSubscriptionId: Int?,
@@ -158,6 +160,8 @@ data class SenderChannelEntity(
 data class OtpRecordEntity(
     @PrimaryKey val id: String,
     val companyCode: String,
+    val projectId: String = "",
+    val organizationId: String = "",
     val recipientPhone: String,
     val recipientEmail: String,
     val codeHash: String,
@@ -242,3 +246,18 @@ data class SmsLogEntity(
 
 
 
+
+/** Durable per-part outcomes. Null means no callback received, not success. */
+@Entity(tableName = "sms_segments", primaryKeys = ["jobId", "partIndex"],
+    indices = [Index(value = ["jobId"])])
+data class SmsSegmentEntity(
+    val jobId: String,
+    val partIndex: Int,
+    val totalParts: Int,
+    val simSubscriptionId: Int?,
+    val submittedAt: Long,
+    val sentResult: String? = null,
+    val deliveryResult: String? = null,
+    val errorReason: String? = null,
+    val updatedAt: Long = submittedAt
+)

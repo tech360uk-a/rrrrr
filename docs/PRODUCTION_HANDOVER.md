@@ -1,3 +1,5 @@
+> ARCHIVED HISTORICAL MATRIX: these PASS values refer to an earlier pre-remediation build, not the current branch. The current branch is NOT production-ready. See [CRITICAL_SECURITY_REMEDIATION_REPORT.md](CRITICAL_SECURITY_REMEDIATION_REPORT.md).
+
 # ALO Gateway Production Handover Matrix
 
 | Subsystem | Status | Verification / Notes |

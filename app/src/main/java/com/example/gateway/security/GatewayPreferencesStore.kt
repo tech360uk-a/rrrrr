@@ -236,6 +236,16 @@ class GatewayPreferencesStore(
         return crypto.decrypt(enc)
     }
 
+    /** Purge legacy plaintext fallback values; operators must re-enter these credentials. */
+    suspend fun purgeLegacyPlaintextCredentials() {
+        context.gatewayDataStore.edit { prefs ->
+            listOf(Keys.ENC_DEVICE_TOKEN, Keys.ENC_DEVICE_SECRET, Keys.ENC_PUBLIC_API_KEY,
+                Keys.ENC_LOCAL_API_KEY, Keys.ENC_E2EE_PASSPHRASE).forEach { key ->
+                if (prefs[key]?.startsWith("RAW:") == true) prefs.remove(key)
+            }
+        }
+    }
+
     suspend fun getDecryptedDeviceToken(): String {
         val enc = context.gatewayDataStore.data.first()[Keys.ENC_DEVICE_TOKEN].orEmpty()
         return crypto.decrypt(enc)
@@ -259,11 +269,13 @@ class GatewayPreferencesStore(
         expiresAt: Long,
         status: EnrollmentStatus = EnrollmentStatus.ACTIVE
     ) {
+        val encryptedToken = crypto.encrypt(deviceToken)
+        val encryptedSecret = crypto.encrypt(deviceSecret)
         context.gatewayDataStore.edit { prefs ->
             prefs[Keys.DEVICE_ID] = deviceId
             prefs[Keys.ORGANIZATION_ID] = organizationId
-            prefs[Keys.ENC_DEVICE_TOKEN] = crypto.encrypt(deviceToken)
-            prefs[Keys.ENC_DEVICE_SECRET] = crypto.encrypt(deviceSecret)
+            prefs[Keys.ENC_DEVICE_TOKEN] = encryptedToken
+            prefs[Keys.ENC_DEVICE_SECRET] = encryptedSecret
             prefs[Keys.TOKEN_EXPIRES_AT] = expiresAt
             prefs[Keys.LAST_ROTATED_AT] = System.currentTimeMillis()
             prefs[Keys.ENROLLMENT_STATUS] = status.name
@@ -292,6 +304,8 @@ class GatewayPreferencesStore(
         val nodeToken = "alo_dev_" + tokenBytes.joinToString("") { "%02x".format(it) }
         val now = System.currentTimeMillis()
 
+        val encryptedToken = crypto.encrypt(nodeToken)
+        val encryptedSecret = crypto.encrypt(apiSecret)
         context.gatewayDataStore.edit { prefs ->
             prefs[Keys.SERVER_BASE_URL] = serverBaseUrl.trim().trimEnd('/')
             prefs[Keys.DEVICE_ID] = resolvedDeviceId
@@ -299,8 +313,8 @@ class GatewayPreferencesStore(
                 prefs[Keys.DEVICE_NAME] = deviceName.trim()
             }
             prefs[Keys.ORGANIZATION_ID] = organizationId.ifBlank { "ALO_CRM" }
-            prefs[Keys.ENC_DEVICE_TOKEN] = crypto.encrypt(nodeToken)
-            prefs[Keys.ENC_DEVICE_SECRET] = crypto.encrypt(apiSecret)
+            prefs[Keys.ENC_DEVICE_TOKEN] = encryptedToken
+            prefs[Keys.ENC_DEVICE_SECRET] = encryptedSecret
             prefs[Keys.TOKEN_EXPIRES_AT] = 0L
             prefs[Keys.LAST_ROTATED_AT] = now
             prefs[Keys.ENROLLMENT_STATUS] = EnrollmentStatus.ACTIVE.name
@@ -309,10 +323,12 @@ class GatewayPreferencesStore(
     }
 
     suspend fun updateRotatedToken(deviceToken: String, deviceSecret: String, expiresAt: Long) {
+        val encryptedToken = crypto.encrypt(deviceToken)
+        val encryptedSecret = if (deviceSecret.isNotBlank()) crypto.encrypt(deviceSecret) else null
         context.gatewayDataStore.edit { prefs ->
-            prefs[Keys.ENC_DEVICE_TOKEN] = crypto.encrypt(deviceToken)
-            if (deviceSecret.isNotBlank()) {
-                prefs[Keys.ENC_DEVICE_SECRET] = crypto.encrypt(deviceSecret)
+            prefs[Keys.ENC_DEVICE_TOKEN] = encryptedToken
+            if (encryptedSecret != null) {
+                prefs[Keys.ENC_DEVICE_SECRET] = encryptedSecret
             }
             prefs[Keys.TOKEN_EXPIRES_AT] = expiresAt
             prefs[Keys.LAST_ROTATED_AT] = System.currentTimeMillis()

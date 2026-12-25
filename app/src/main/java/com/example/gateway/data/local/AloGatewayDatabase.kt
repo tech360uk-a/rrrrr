@@ -30,9 +30,10 @@ import com.example.gateway.calling.data.CallTimelineEventEntity
         OtpRecordEntity::class,
         AiGatewayEntity::class,
         BlueprintAnalysisEntity::class,
-        SmsLogEntity::class
+        SmsLogEntity::class,
+        SmsSegmentEntity::class
     ],
-    version = 6,
+    version = 8,
     exportSchema = false
 )
 abstract class AloGatewayDatabase : RoomDatabase() {
@@ -48,6 +49,7 @@ abstract class AloGatewayDatabase : RoomDatabase() {
     abstract fun aiGatewayDao(): AiGatewayDao
     abstract fun blueprintAnalysisDao(): BlueprintAnalysisDao
     abstract fun smsLogDao(): SmsLogDao
+    abstract fun smsSegmentDao(): SmsSegmentDao
 
     companion object {
         @Volatile
@@ -322,6 +324,30 @@ abstract class AloGatewayDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sms_jobs ADD COLUMN idempotencyScope TEXT NOT NULL DEFAULT 'LEGACY'")
+                db.execSQL("ALTER TABLE sms_jobs ADD COLUMN payloadFingerprint TEXT NOT NULL DEFAULT ''")
+                // Preserve all old rows even if older versions accidentally used the same key.
+                db.execSQL("UPDATE sms_jobs SET idempotencyScope = 'LEGACY:' || id")
+                db.execSQL("DROP INDEX IF EXISTS index_sms_jobs_idempotencyKey")
+                db.execSQL("CREATE UNIQUE INDEX index_sms_jobs_idempotencyScope_idempotencyKey ON sms_jobs(idempotencyScope, idempotencyKey)")
+                db.execSQL("ALTER TABLE otp_records ADD COLUMN projectId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE otp_records ADD COLUMN organizationId TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        internal val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""CREATE TABLE IF NOT EXISTS sms_segments (
+                    jobId TEXT NOT NULL, partIndex INTEGER NOT NULL, totalParts INTEGER NOT NULL,
+                    simSubscriptionId INTEGER, submittedAt INTEGER NOT NULL, sentResult TEXT,
+                    deliveryResult TEXT, errorReason TEXT, updatedAt INTEGER NOT NULL,
+                    PRIMARY KEY(jobId, partIndex))""".trimIndent())
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_sms_segments_jobId ON sms_segments(jobId)")
+            }
+        }
+
         fun getInstance(context: Context): AloGatewayDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -329,7 +355,7 @@ abstract class AloGatewayDatabase : RoomDatabase() {
                     AloGatewayDatabase::class.java,
                     "alo_gateway_db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
                     .build()
                     .also { INSTANCE = it }
             }

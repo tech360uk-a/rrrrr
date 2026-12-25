@@ -9,6 +9,7 @@ enum class SmsJobStatus(val apiValue: String, val displayLabel: String) {
     QUEUED("queued", "Queued"),
     ACCEPTED("accepted", "Accepted"),
     SUBMITTED("submitted", "Submitted"),
+    IN_FLIGHT("in_flight", "Submitting"),
     SENT("sent", "Sent"),
     DELIVERED("delivered", "Delivered"),
     FAILED("failed", "Failed"),

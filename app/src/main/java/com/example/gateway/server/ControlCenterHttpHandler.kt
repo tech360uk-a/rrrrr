@@ -142,13 +142,7 @@ class ControlCenterHttpHandler(
         }
 
         database.blueprintAnalysisDao().upsert(entity)
-        val lanIp = LocalHttpGatewayServer.discoverLocalIpv4Addresses().firstOrNull() ?: "192.168.1.50"
-        val port = prefsStore.configFlow.first().localServerPort
-        val httpsPortalYaml = AloReEngine.generateHttpsPortalCompose(
-            companyDomain = "${companyCode.lowercase().replace('_', '-')}.alolabs.net",
-            gatewayLanIp = lanIp,
-            gatewayPort = port
-        )
+        val httpsPortalYaml = "Direct LAN reverse proxy is disabled. Use an authenticated tunnel to Android loopback before TLS termination."
 
         return 200 to JSONObject().apply {
             put("ok", true)

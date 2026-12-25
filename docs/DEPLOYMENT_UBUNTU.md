@@ -1,18 +1,11 @@
-# Ubuntu Reverse-Proxy & HTTPS Portal Deployment Guide
+# Ubuntu HTTPS proxy: restricted deployment
 
-Files under `deploy/ubuntu/` provide automated TLS termination (via `steveltn/https-portal`) and Nginx forwarding to an internal Android `ALO Gateway` node (`LocalHttpGatewayServer`) running on your private LAN or VPN:
+**The Android server is loopback-only.** The Ubuntu proxy cannot reach a phone LAN IP. Deployment is blocked until the operator establishes an authenticated encrypted tunnel from Ubuntu/container networking to Android `127.0.0.1:8080` and verifies both tunnel endpoint and firewall rules. Plain HTTP across an ordinary LAN/VPN interface is not supported. TLS termination at HTTPS Portal does not protect an insecure upstream hop.
 
-1. Copy `.env.production.example` to `.env.production` and fill in your domain (`ALO_PRIMARY_DOMAIN`), LAN gateway IP (`ALO_GATEWAY_UPSTREAM_IP`), and port (`8080`).
-2. Review `deploy/ubuntu/nginx.conf` and `deploy/ubuntu/docker-compose.yml`.
-3. Deploy:
-   ```bash
-   cd deploy/ubuntu
-   chmod +x *.sh
-   ./deploy.sh
-   ```
-4. Ongoing lifecycle:
-   - `./health-check.sh` verifies container and LAN gateway node reachability.
-   - `./update.sh` takes a tar archive backup in `backups/`, pulls updated proxy images, recreates containers cleanly, and re-runs health verification.
-   - `./rollback.sh` restores the latest backup archive from `backups/`.
+1. Supply a secure tunnel yourself (e.g. a managed authenticated tunnel terminating at Android loopback). Expose its host-side endpoint only to the proxy and host health check; firewall it from the public internet. `host.docker.internal` must resolve from the container. Confirm the host can query the tunnel with a **project-scoped** `x-api-key` without transmitting that key across an unencrypted network hop. Do not use the master key for routine health checks.
+2. Copy `.env.production.example` to `.env.production` and set `ALO_PRIMARY_DOMAIN`, tunnel `ALO_GATEWAY_UPSTREAM_IP`, `ALO_GATEWAY_UPSTREAM_PORT`, `ALO_GATEWAY_HEALTH_HOST`, and `ALO_GATEWAY_HEALTH_API_KEY`. Set `ALO_GATEWAY_SECURE_TUNNEL_ACK=true` only once the tunnel is actually secure. Restrict `.env.production` to the deployment operator (`chmod 600`). Do not commit it.
+3. Install Docker Compose, `gettext-base` (`envsubst`), and `curl`; configure DNS, firewall (public 80/443 only; upstream tunnel port private), HTTPS certificate issuance and renewal.
+4. Run `bash deploy/ubuntu/deploy.sh`. It validates required variables, renders `nginx.rendered.conf` separately from the tracked template, validates it with `nginx -t`, pulls images, starts containers, and performs authenticated health checks. The health key remains in the local `.env.production` file; restrict access to it and the host.
+5. Use `bash deploy/ubuntu/update.sh` to back up and redeploy; it attempts rollback on failure. `backup.sh` archives the proxy configuration and secret env in a mode-0700 backup directory with mode-0600 files. Store/encrypt backups off-host and limit retention. `restore.sh <archive>` validates the restored Nginx configuration before restarting. Neither script backs up Android Room or CRM data.
 
-> Note: The standalone CRM web application, PostgreSQL/Redis cluster, and Coturn server are NOT part of this Android Gradle repository and must be provisioned separately on your target host if not already deployed.
+The CRM backend, Coturn, physical phone, secure tunnel and Ubuntu host are outside this repository. A successful `nginx-health` only proves the reverse proxy is up; authenticated `/health` is required to prove the Android gateway is reachable. Scripts were syntax-checked here but were **not** exercised with Docker or a real host/tunnel. Do not declare this deployment production-ready without end-to-end verification.

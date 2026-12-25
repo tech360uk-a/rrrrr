@@ -62,7 +62,7 @@ import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [35])
 class SmsGatewayRobolectricTest {
 
     @get:Rule
@@ -116,7 +116,7 @@ class SmsGatewayRobolectricTest {
         )
 
         assertEquals(1, logDao.observePendingDeliveryCount().first())
-        assertEquals(1, jobDao.getPendingDispatchJobs().size)
+        assertEquals(1, jobDao.getPendingDispatchJobs(System.currentTimeMillis()).size)
 
         logDao.updateDeliveryStatus(job.id, "DELIVERED", errorReason = null, updatedAt = 1765200000000L)
         jobDao.updateLifecycleStatus(
@@ -220,7 +220,7 @@ class SmsGatewayRobolectricTest {
         )
 
         assertEquals(1, db.senderChannelDao().getActiveOrdered().size)
-        assertNotNull(db.otpRecordDao().findLatestActiveForRecipient("+8801711000000"))
+        assertNotNull(db.otpRecordDao().findScopedActive("+8801711000000", "ALO_ENGLISH", "", ""))
         assertEquals(1, db.aiGatewayDao().getActive().size)
         assertEquals(1, db.blueprintAnalysisDao().observeAll().first().size)
     }

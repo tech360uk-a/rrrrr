@@ -853,10 +853,10 @@ class GatewayViewModel(
         }
     }
 
-    fun verifyFreeStudentOtp(recipient: String, code: String) {
+    fun verifyFreeStudentOtp(companyCode: String, recipient: String, code: String) {
         viewModelScope.launch {
             busyFlow.value = true
-            when (val res = repository.verifyStudentOtp(recipient, code)) {
+            when (val res = repository.verifyStudentOtp(companyCode, recipient, code)) {
                 is OperationOutcome.Success -> setBanner(res.message, false)
                 is OperationOutcome.Failure -> setBanner(res.message, true)
             }

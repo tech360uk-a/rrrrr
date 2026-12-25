@@ -1,3 +1,5 @@
+> Historical report for the pre-remediation revision (2026-12-09). It does NOT verify the current Room v8/security changes. The latest CI run and migration tests are recorded in CRITICAL_SECURITY_REMEDIATION_REPORT.md; Android debug tests (including v6→v8 migration) and APK assembly passed in GitHub Actions at `18e93d8` (run 51718932204). Local execution remains unavailable because Java/Android SDK and a device are absent. This historical matrix is not a production release gate. See CRITICAL_SECURITY_REMEDIATION_REPORT.md.
+
 # Verification & Test Report
 
 **Build Timestamp**: 2026-12-09T04:21Z  

@@ -2,9 +2,10 @@ name: ALO Gateway Android CI
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, 'arena/**' ]
   pull_request:
     branches: [ main, master ]
+  workflow_dispatch:
 
 jobs:
   android-build-and-test:
@@ -25,11 +26,65 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
+      - name: Cache Robolectric runtime Android SDK artifact
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-sdk35-${{ runner.os }}-v1
+
+      - name: Create ephemeral CI debug signing key
+        run: |
+          keytool -genkeypair -keystore debug.keystore -storepass android -alias androiddebugkey \
+            -keypass android -keyalg RSA -keysize 2048 -validity 365 \
+            -dname 'CN=Android Debug,O=ALO Gateway,C=US' -noprompt
+
       - name: Run unit and Robolectric tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
+        run: |
+          set +e
+          ./gradlew :app:testDebugUnitTest --no-daemon 2>&1 | tee android-test.log
+          result=${PIPESTATUS[0]}
+          # Robolectric resolves android-all at test runtime. A runner may hit a transient
+          # Maven transport failure; retry ONLY that case, never a failing assertion.
+          if [ "$result" -ne 0 ] && grep -q 'MavenArtifactFetcher' android-test.log && \
+             grep -q 'java.io.IOException' android-test.log; then
+            echo '::warning title=Robolectric dependency fetch::Maven download failed; retrying tests once. Original failure remains in the CI log.'
+            ./gradlew :app:testDebugUnitTest --no-daemon 2>&1 | tee android-test-retry.log
+            result=${PIPESTATUS[0]}
+            cat android-test-retry.log >> android-test.log
+          fi
+          set -e
+          if [ "$result" -ne 0 ]; then
+            printf '### Android test failure (last 120 lines)\n```\n' >> "$GITHUB_STEP_SUMMARY"
+            tail -n 120 android-test.log >> "$GITHUB_STEP_SUMMARY"
+            printf '\n```\n' >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=Android compile errors::$(grep -E '^e:|^error:' android-test.log | head -n 35 | tr '\n' ' ' | cut -c 1-3800)"
+            echo "::error title=Android test failure::$(tail -n 25 android-test.log | tr '\n' ' ' | cut -c 1-3800)"
+          fi
+          exit "$result"
+
+      - name: Upload test results (also on failure)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: alo-gateway-test-results
+          path: |
+            app/build/test-results/testDebugUnitTest/*.xml
+            app/build/reports/tests/testDebugUnitTest/**
+          if-no-files-found: ignore
 
       - name: Assemble debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon
+        run: |
+          set +e
+          ./gradlew :app:assembleDebug --no-daemon 2>&1 | tee android-assemble.log
+          result=${PIPESTATUS[0]}
+          set -e
+          if [ "$result" -ne 0 ]; then
+            printf '### Android assemble failure (last 120 lines)\n```\n' >> "$GITHUB_STEP_SUMMARY"
+            tail -n 120 android-assemble.log >> "$GITHUB_STEP_SUMMARY"
+            printf '\n```\n' >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=Android assemble failure::$(tail -n 70 android-assemble.log | tr '\n' ' ' | cut -c 1-3800)"
+          fi
+          exit "$result"
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4

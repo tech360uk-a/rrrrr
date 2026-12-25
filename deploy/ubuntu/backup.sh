@@ -6,10 +6,10 @@ BACKUP_DIR="${SCRIPT_DIR}/backups"
 TIMESTAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 ARCHIVE="${BACKUP_DIR}/alo-gateway-proxy-${TIMESTAMP}.tar.gz"
 
-mkdir -p "${BACKUP_DIR}"
+mkdir -p -m 700 "${BACKUP_DIR}"
+umask 077
 tar -czf "${ARCHIVE}" -C "${SCRIPT_DIR}" \
   docker-compose.yml \
-  nginx.conf \
-  $( [[ -f "${SCRIPT_DIR}/.env.production" ]] && echo ".env.production" )
+  nginx.conf nginx.rendered.conf .env.production
 
 echo "Backup written: ${ARCHIVE}"

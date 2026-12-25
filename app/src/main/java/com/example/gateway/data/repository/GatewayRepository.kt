@@ -107,8 +107,6 @@ class GatewayRepository(
     fun observeFailedToday(): Flow<Int> = database.smsJobDao().observeFailedCountSince(startOfDayMillis())
 
     suspend fun refreshTelemetry(): DeviceTelemetrySnapshot {
-        val config = prefsStore.configFlow.first()
-        networkClient.updateBaseUrl(config.serverBaseUrl)
         prefsStore.ensureDeviceId()
         return telemetryCollector.captureAndSyncSimConfigs()
     }
@@ -126,14 +124,13 @@ class GatewayRepository(
             return OperationOutcome.Failure("Enrollment token cannot be empty.")
         }
 
-        networkClient.updateBaseUrl(cleanUrl)
         val deviceId = prefsStore.ensureDeviceId()
         val snapshot = telemetryCollector.captureAndSyncSimConfigs()
         val simConfigs = database.simConfigDao().getAllSync()
         val requestId = UUID.randomUUID().toString()
 
         return runCatching {
-            val response = networkClient.api.enrollDevice(
+            val response = networkClient.apiFor(cleanUrl).enrollDevice(
                 requestId = requestId,
                 body = EnrollDeviceRequest(
                     enrollmentToken = enrollmentToken.trim(),
@@ -212,7 +209,6 @@ class GatewayRepository(
             regenerateDeviceId = regenerateDeviceId
         )
 
-        networkClient.updateBaseUrl(cleanUrl)
         val snapshot = telemetryCollector.captureAndSyncSimConfigs()
         val simConfigs = database.simConfigDao().getAllSync()
         val now = System.currentTimeMillis()
@@ -221,7 +217,7 @@ class GatewayRepository(
         var crmSynced = false
         var crmNote = "Saved in Keystore (ALO CRM offline/unpaired yet)"
         runCatching {
-            val response = networkClient.api.sendHeartbeat(
+            val response = networkClient.apiFor(cleanUrl).sendHeartbeat(
                 bearerToken = "Bearer $nodeToken",
                 deviceId = deviceId,
                 timestamp = now.toString(),
@@ -285,9 +281,8 @@ class GatewayRepository(
         if (token.isBlank()) {
             return OperationOutcome.Failure("Device is not enrolled.")
         }
-        networkClient.updateBaseUrl(config.serverBaseUrl)
         return runCatching {
-            val response = networkClient.api.rotateDeviceToken(
+            val response = networkClient.apiFor(config.serverBaseUrl).rotateDeviceToken(
                 bearerToken = "Bearer $token",
                 deviceId = config.deviceId,
                 requestId = UUID.randomUUID().toString(),
@@ -316,12 +311,11 @@ class GatewayRepository(
     suspend fun revokeDevice(): OperationOutcome<Unit> {
         val config = prefsStore.configFlow.first()
         val token = prefsStore.getDecryptedDeviceToken()
-        networkClient.updateBaseUrl(config.serverBaseUrl)
 
         var serverNotice = ""
         if (token.isNotBlank()) {
             runCatching {
-                val res = networkClient.api.revokeDevice(
+                val res = networkClient.apiFor(config.serverBaseUrl).revokeDevice(
                     bearerToken = "Bearer $token",
                     deviceId = config.deviceId,
                     requestId = UUID.randomUUID().toString(),
@@ -346,7 +340,6 @@ class GatewayRepository(
             prefsStore.recordHeartbeatResult(false, "Device not enrolled")
             return OperationOutcome.Failure("Device not enrolled.")
         }
-        networkClient.updateBaseUrl(config.serverBaseUrl)
         val snapshot = telemetryCollector.captureAndSyncSimConfigs()
         val simConfigs = database.simConfigDao().getAllSync()
         val queueDepth = database.smsJobDao().observeQueueDepth().first()
@@ -355,7 +348,7 @@ class GatewayRepository(
         val signature = crypto.computeHmacSha256(secret, "${config.deviceId}:$now:heartbeat")
 
         return runCatching {
-            val response = networkClient.api.sendHeartbeat(
+            val response = networkClient.apiFor(config.serverBaseUrl).sendHeartbeat(
                 bearerToken = "Bearer $token",
                 deviceId = config.deviceId,
                 timestamp = now.toString(),
@@ -418,13 +411,12 @@ class GatewayRepository(
 
     suspend fun pollAndProcessJobs(): OperationOutcome<Int> {
         val config = prefsStore.configFlow.first()
-        networkClient.updateBaseUrl(config.serverBaseUrl)
         val token = prefsStore.getDecryptedDeviceToken()
         var fetchedCount = 0
 
         if (token.isNotBlank() && config.enrollmentStatus == EnrollmentStatus.ACTIVE) {
             runCatching {
-                val pollRes = networkClient.api.pollJobs(
+                val pollRes = networkClient.apiFor(config.serverBaseUrl).pollJobs(
                     bearerToken = "Bearer $token",
                     deviceId = config.deviceId,
                     requestId = UUID.randomUUID().toString(),
@@ -483,7 +475,7 @@ class GatewayRepository(
      */
     suspend fun dispatchPendingFromDatabaseLocked(): Int = dispatchMutex.withLock {
         val now = System.currentTimeMillis()
-        val pending = database.smsJobDao().getPendingDispatchJobs()
+        val pending = database.smsJobDao().getPendingDispatchJobs(now)
             .filter { it.scheduledAt == null || it.scheduledAt <= now }
         val retries = database.smsJobDao().getRetryableFailedJobs(now)
 
@@ -637,8 +629,13 @@ class GatewayRepository(
         val now = System.currentTimeMillis()
         val existingJob = database.smsJobDao().getById(jobOrLogId)
         val targetJob = if (existingJob != null) {
+            if (existingJob.status != SmsJobStatus.FAILED.name || existingJob.submittedAt != null) {
+                return OperationOutcome.Failure("Cannot retry an ambiguous or partly submitted message in place; review carrier outcome before creating a new send.")
+            }
             val newMax = maxOf(existingJob.maxRetries, existingJob.retryCount + 1)
-            database.smsJobDao().requeueJobForManualRetry(existingJob.id, newMax)
+            if (database.smsJobDao().requeueJobForManualRetry(existingJob.id, newMax) != 1) {
+                return OperationOutcome.Failure("Job state changed before it could be re-queued.")
+            }
             database.smsLogDao().updateDeliveryStatus(
                 id = existingJob.id,
                 deliveryStatus = "PENDING",
@@ -653,34 +650,7 @@ class GatewayRepository(
                 maxRetries = newMax
             )
         } else {
-            val offlineLog = database.smsLogDao().getById(jobOrLogId)
-                ?: return OperationOutcome.Failure("Message record not found.")
-            if (offlineLog.direction == "INBOUND") {
-                return OperationOutcome.Failure("Inbound messages cannot be retried as outbound SMS.")
-            }
-            val seg = SmsSegmentCalculator.analyze(offlineLog.messageBody)
-            val created = SmsJobEntity(
-                id = "retry-${UUID.randomUUID().toString().take(12)}",
-                remoteJobId = null,
-                idempotencyKey = "retry:${offlineLog.id}:$now",
-                recipient = offlineLog.recipient,
-                body = offlineLog.messageBody,
-                simSubscriptionId = offlineLog.simSubscriptionId,
-                simSlotIndex = null,
-                segmentCount = seg.segmentCount.coerceAtLeast(1),
-                isUnicode = seg.isUnicode,
-                priority = 1,
-                status = SmsJobStatus.QUEUED.name,
-                direction = "RETRY"
-            )
-            database.smsJobDao().upsert(created)
-            database.smsLogDao().updateDeliveryStatus(
-                id = offlineLog.id,
-                deliveryStatus = "PENDING",
-                errorReason = "Retrying as ${created.id}",
-                updatedAt = now
-            )
-            created
+            return OperationOutcome.Failure("No claimable job exists for this log; inspect carrier state and create a new send explicitly.")
         }
 
         logAudit(
@@ -700,14 +670,16 @@ class GatewayRepository(
     }
 
     suspend fun retryAllFailedJobs(): OperationOutcome<Int> {
-        val failed = database.smsJobDao().getAllFailedOrUnknownJobs()
+        val failed = database.smsJobDao().getManualRetryablePreSubmissionFailures()
         if (failed.isEmpty()) {
-            return OperationOutcome.Failure("No failed or unconfirmed messages to retry.")
+            return OperationOutcome.Failure("No safe pre-submission failures to retry; unconfirmed carrier outcomes require manual review.")
         }
         val now = System.currentTimeMillis()
+        var requeued = 0
         for (job in failed) {
             val newMax = maxOf(job.maxRetries, job.retryCount + 1)
-            database.smsJobDao().requeueJobForManualRetry(job.id, newMax)
+            if (database.smsJobDao().requeueJobForManualRetry(job.id, newMax) != 1) continue
+            requeued++
             database.smsLogDao().updateDeliveryStatus(
                 id = job.id,
                 deliveryStatus = "PENDING",
@@ -720,9 +692,9 @@ class GatewayRepository(
             category = "RETRY",
             severity = AuditSeverity.INFO,
             title = "Batch retry triggered",
-            detail = "Re-queued ${failed.size} failed job(s); submitted $dispatched to SIM."
+            detail = "Re-queued $requeued safe pre-submission failure(s); submitted $dispatched to SIM."
         )
-        return OperationOutcome.Success(dispatched, "Retried ${failed.size} failed message(s); submitted $dispatched.")
+        return OperationOutcome.Success(dispatched, "Retried $requeued safe pre-submission failure(s); submitted $dispatched.")
     }
 
     suspend fun dispatchQueuedJobNow(jobId: String): OperationOutcome<SmsJobEntity> {
@@ -739,12 +711,16 @@ class GatewayRepository(
     }
 
     suspend fun prioritizeQueuedJob(jobId: String): OperationOutcome<Unit> {
-        database.smsJobDao().updatePriority(jobId, 1)
+        if (database.smsJobDao().updatePriority(jobId, 1) != 1) {
+            return OperationOutcome.Failure("Only pending jobs can be prioritized.")
+        }
         return OperationOutcome.Success(Unit, "Job moved to High Priority.")
     }
 
     suspend fun cancelQueuedJob(jobId: String): OperationOutcome<Unit> {
-        database.smsJobDao().deleteById(jobId)
+        if (database.smsJobDao().deleteById(jobId) != 1) {
+            return OperationOutcome.Failure("Only queued, unclaimed jobs can be cancelled.")
+        }
         database.smsLogDao().updateDeliveryStatus(
             id = jobId,
             deliveryStatus = "CANCELLED",
@@ -805,14 +781,13 @@ class GatewayRepository(
         val token = prefsStore.getDecryptedDeviceToken()
         if (token.isBlank()) return
 
-        networkClient.updateBaseUrl(config.serverBaseUrl)
         val now = System.currentTimeMillis()
         val secret = prefsStore.getDecryptedDeviceSecret()
         val statusEnum = SmsJobStatus.fromString(job.status)
         val signature = crypto.computeHmacSha256(secret, "${config.deviceId}:$remoteId:${statusEnum.apiValue}:$now")
 
         runCatching {
-            val res = networkClient.api.reportJobStatus(
+            val res = networkClient.apiFor(config.serverBaseUrl).reportJobStatus(
                 jobId = remoteId,
                 bearerToken = "Bearer $token",
                 deviceId = config.deviceId,
@@ -952,11 +927,10 @@ class GatewayRepository(
         val token = prefsStore.getDecryptedDeviceToken()
         if (token.isBlank()) return
 
-        networkClient.updateBaseUrl(config.serverBaseUrl)
         val pending = database.inboundSmsDao().getUnsyncedInbound()
         for (sms in pending) {
             runCatching {
-                val res = networkClient.api.forwardInboundSms(
+                val res = networkClient.apiFor(config.serverBaseUrl).forwardInboundSms(
                     bearerToken = "Bearer $token",
                     deviceId = config.deviceId,
                     requestId = UUID.randomUUID().toString(),
@@ -985,11 +959,10 @@ class GatewayRepository(
 
     suspend fun checkPublicHubHealth(): OperationOutcome<PublicHealthResponse> {
         val config = prefsStore.configFlow.first()
-        networkClient.updateBaseUrl(config.serverBaseUrl)
         val apiKey = prefsStore.getDecryptedPublicApiKey()
         val auth = apiKey.takeIf { it.isNotBlank() }?.let { "Bearer $it" }
         return runCatching {
-            val res = networkClient.api.checkPublicHealth(auth, UUID.randomUUID().toString())
+            val res = networkClient.apiFor(config.serverBaseUrl).checkPublicHealth(auth, UUID.randomUUID().toString())
             val body = res.body()
             if (res.isSuccessful && body != null) {
                 OperationOutcome.Success(body, "Connected to ${config.serverBaseUrl}")
@@ -1005,9 +978,8 @@ class GatewayRepository(
         val config = prefsStore.configFlow.first()
         val apiKey = prefsStore.getDecryptedPublicApiKey()
         if (apiKey.isBlank()) return OperationOutcome.Failure("Configure an ALO Labs API Key first.")
-        networkClient.updateBaseUrl(config.serverBaseUrl)
         return runCatching {
-            val res = networkClient.api.getPublicUsage("Bearer $apiKey", UUID.randomUUID().toString())
+            val res = networkClient.apiFor(config.serverBaseUrl).getPublicUsage("Bearer $apiKey", UUID.randomUUID().toString())
             val body = res.body()
             if (res.isSuccessful && body != null) {
                 OperationOutcome.Success(body, "Usage fetched.")
@@ -1023,9 +995,8 @@ class GatewayRepository(
         val config = prefsStore.configFlow.first()
         val apiKey = prefsStore.getDecryptedPublicApiKey()
         if (apiKey.isBlank()) return OperationOutcome.Failure("Configure an ALO Labs API Key first.")
-        networkClient.updateBaseUrl(config.serverBaseUrl)
         return runCatching {
-            val res = networkClient.api.sendSmsViaPublicApi(
+            val res = networkClient.apiFor(config.serverBaseUrl).sendSmsViaPublicApi(
                 bearerApiKey = "Bearer $apiKey",
                 requestId = UUID.randomUUID().toString(),
                 body = SendSmsApiRequest(
@@ -1051,9 +1022,8 @@ class GatewayRepository(
         val config = prefsStore.configFlow.first()
         val apiKey = prefsStore.getDecryptedPublicApiKey()
         if (apiKey.isBlank()) return OperationOutcome.Failure("Configure an ALO Labs API Key first.")
-        networkClient.updateBaseUrl(config.serverBaseUrl)
         return runCatching {
-            val res = networkClient.api.sendEmailViaPublicApi(
+            val res = networkClient.apiFor(config.serverBaseUrl).sendEmailViaPublicApi(
                 bearerApiKey = "Bearer $apiKey",
                 requestId = UUID.randomUUID().toString(),
                 body = SendEmailApiRequest(to = to.trim(), subject = subject.trim(), text = text)
@@ -1074,9 +1044,8 @@ class GatewayRepository(
         val config = prefsStore.configFlow.first()
         val apiKey = prefsStore.getDecryptedPublicApiKey()
         if (apiKey.isBlank()) return OperationOutcome.Failure("Configure an ALO Labs API Key first.")
-        networkClient.updateBaseUrl(config.serverBaseUrl)
         return runCatching {
-            val res = networkClient.api.sendOtpViaPublicApi(
+            val res = networkClient.apiFor(config.serverBaseUrl).sendOtpViaPublicApi(
                 bearerApiKey = "Bearer $apiKey",
                 requestId = UUID.randomUUID().toString(),
                 body = SendOtpApiRequest(recipient = recipient.trim(), channel = channel)
@@ -1096,9 +1065,8 @@ class GatewayRepository(
         val config = prefsStore.configFlow.first()
         val apiKey = prefsStore.getDecryptedPublicApiKey()
         if (apiKey.isBlank()) return OperationOutcome.Failure("Configure an ALO Labs API Key first.")
-        networkClient.updateBaseUrl(config.serverBaseUrl)
         return runCatching {
-            val res = networkClient.api.verifyOtpViaPublicApi(
+            val res = networkClient.apiFor(config.serverBaseUrl).verifyOtpViaPublicApi(
                 bearerApiKey = "Bearer $apiKey",
                 requestId = UUID.randomUUID().toString(),
                 body = VerifyOtpApiRequest(recipient = recipient.trim(), code = code.trim())
@@ -1514,8 +1482,8 @@ class GatewayRepository(
         )
     }
 
-    suspend fun verifyStudentOtp(recipient: String, code: String): OperationOutcome<OtpVerifyResult> {
-        val res = zeroCostOtpRouter.verifyOtp(recipient, code)
+    suspend fun verifyStudentOtp(companyCode: String, recipient: String, code: String): OperationOutcome<OtpVerifyResult> {
+        val res = zeroCostOtpRouter.verifyOtp(recipient, code, companyCode)
         return if (res.verified) {
             OperationOutcome.Success(res, res.message)
         } else {

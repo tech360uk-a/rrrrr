@@ -17,7 +17,8 @@ import javax.crypto.spec.SecretKeySpec
  * Encrypts device bearer tokens, signing secrets, and customer API keys at rest
  * using hardware-backed Android Keystore AES-256-GCM keys when available.
  */
-class KeystoreCryptoManager {
+class KeystoreCryptoManager internal constructor(private val testKeyProvider: (() -> SecretKey)?) {
+    constructor() : this(null)
 
     companion object {
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
@@ -28,6 +29,7 @@ class KeystoreCryptoManager {
     }
 
     private fun getOrCreateKey(): SecretKey {
+        testKeyProvider?.let { return it() }
         val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
         val existing = keyStore.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry
         if (existing != null) {
@@ -49,7 +51,7 @@ class KeystoreCryptoManager {
 
     fun encrypt(plaintext: String): String {
         if (plaintext.isEmpty()) return ""
-        return runCatching {
+        try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
             val iv = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
@@ -57,16 +59,16 @@ class KeystoreCryptoManager {
                 cipher.doFinal(plaintext.toByteArray(StandardCharsets.UTF_8)),
                 Base64.NO_WRAP
             )
-            "$iv$IV_SEPARATOR$ciphertext"
-        }.getOrElse {
-            // Fallback only if Keystore is unavailable in headless unit test JVMs
-            "RAW:$plaintext"
+            return "$iv$IV_SEPARATOR$ciphertext"
+        } catch (ex: Exception) {
+            throw IllegalStateException("Secure credential storage unavailable; re-enter credentials after Keystore recovery", ex)
         }
     }
 
     fun decrypt(stored: String): String {
         if (stored.isEmpty()) return ""
-        if (stored.startsWith("RAW:")) return stored.removePrefix("RAW:")
+        // Old test fallback values are never accepted as credentials in production.
+        if (stored.startsWith("RAW:")) return ""
         val parts = stored.split(IV_SEPARATOR, limit = 2)
         if (parts.size != 2) return ""
         return runCatching {
