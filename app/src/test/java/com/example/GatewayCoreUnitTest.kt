@@ -874,7 +874,9 @@ class GatewayCoreUnitTest {
         assertTrue(qr.get(0, 0))
         assertTrue(qr.get(qr.size - 1, 0))
         assertTrue(qr.get(0, qr.size - 1))
+    }
 
+    @Test
     fun `calling urgent hotline config validates server values and rejects missing or malformed numbers`() {
         assertEquals("+8801900000009", AloCallingEngine.validateUrgentHotlineE164("01900000009"))
         assertEquals("+8801900000009", AloCallingEngine.validateUrgentHotlineE164("8801900000009"))
