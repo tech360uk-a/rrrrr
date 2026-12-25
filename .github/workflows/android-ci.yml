@@ -26,6 +26,12 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
+      - name: Cache Robolectric runtime Android SDK artifact
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric/android-all-instrumented
+          key: robolectric-sdk35-${{ runner.os }}-v1
+
       - name: Create ephemeral CI debug signing key
         run: |
           keytool -genkeypair -keystore debug.keystore -storepass android -alias androiddebugkey \
@@ -37,6 +43,15 @@ jobs:
           set +e
           ./gradlew :app:testDebugUnitTest --no-daemon 2>&1 | tee android-test.log
           result=${PIPESTATUS[0]}
+          # Robolectric resolves android-all at test runtime. A runner may hit a transient
+          # Maven transport failure; retry ONLY that case, never a failing assertion.
+          if [ "$result" -ne 0 ] && grep -q 'MavenArtifactFetcher' android-test.log && \
+             grep -q 'java.io.IOException' android-test.log; then
+            echo '::warning title=Robolectric dependency fetch::Maven download failed; retrying tests once. Original failure remains in the CI log.'
+            ./gradlew :app:testDebugUnitTest --no-daemon 2>&1 | tee android-test-retry.log
+            result=${PIPESTATUS[0]}
+            cat android-test-retry.log >> android-test.log
+          fi
           set -e
           if [ "$result" -ne 0 ]; then
             printf '### Android test failure (last 120 lines)\n```\n' >> "$GITHUB_STEP_SUMMARY"
