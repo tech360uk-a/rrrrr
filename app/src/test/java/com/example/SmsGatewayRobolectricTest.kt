@@ -14,10 +14,12 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.gateway.data.local.AiGatewayEntity
 import com.example.gateway.data.local.AloGatewayDatabase
+import com.example.gateway.data.local.AuditLogEntity
 import com.example.gateway.data.local.BlueprintAnalysisEntity
 import com.example.gateway.data.local.OtpRecordEntity
 import com.example.gateway.data.local.SenderChannelEntity
@@ -34,11 +36,15 @@ import com.example.gateway.sms.SmsDispatcher
 import com.example.gateway.telemetry.DeviceTelemetrySnapshot
 import com.example.gateway.telemetry.LiveSimInfo
 import com.example.gateway.telemetry.SimInfoManager
+import com.example.gateway.telemetry.SystemHealthSnapshot
+import com.example.gateway.telemetry.WatchdogStatus
 import com.example.gateway.ui.GatewayUiState
 import com.example.gateway.ui.screens.DispatchConsoleScreen
 import com.example.gateway.ui.screens.EnrollmentScreen
 import com.example.gateway.ui.screens.QueueScreen
 import com.example.gateway.ui.screens.SimsScreen
+import com.example.gateway.ui.screens.SystemHealthTab
+import com.example.gateway.ui.screens.WebhookConfigScreen
 import com.example.ui.theme.AloGatewayTheme
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -545,5 +551,140 @@ class SmsGatewayRobolectricTest {
             .performClick()
         composeRule.waitForIdle()
         assertEquals("queued-batch-1", cancelledId)
+    }
+
+    @Test
+    fun `webhook config screen saves HTTP webhook and configures MQTT broker tab`() {
+        var savedHttp: Triple<String, String, String>? = null
+        var savedMqttHost: String? = null
+        var savedMqttPort: Int? = null
+        var pushTelemetryCount = 0
+
+        val uiState = GatewayUiState(
+            config = GatewayConfig(deviceId = "alo-node-99", mqttHost = "broker.alolabs.net", mqttPort = 8883, mqttUseTls = true)
+        )
+
+        composeRule.setContent {
+            AloGatewayTheme {
+                WebhookConfigScreen(
+                    state = uiState,
+                    onBack = {},
+                    onAddWebhook = { label, url, _, events ->
+                        savedHttp = Triple(label, url, events)
+                    },
+                    onUpdateWebhookEvents = { _, _ -> },
+                    onToggleWebhook = { _, _ -> },
+                    onDeleteWebhook = {},
+                    onTestWebhook = {},
+                    onSaveMqttConfig = { _, host, port, _, _, _, _, _, _, _, _ ->
+                        savedMqttHost = host
+                        savedMqttPort = port
+                    },
+                    onTestMqttPublish = {},
+                    onPushSimTelemetryNow = { pushTelemetryCount++ }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("webhook_config_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("push_telemetry_now_button").performClick()
+        assertEquals(1, pushTelemetryCount)
+
+        composeRule.onNodeWithTag("webhook_label_input").performTextInput("CRM Hook")
+        composeRule.onNodeWithTag("webhook_url_input").performTextReplacement("https://hooks.alolabs.net/sms")
+        composeRule.onNodeWithTag("add_webhook_endpoint_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("CRM Hook", savedHttp?.first)
+        assertEquals("https://hooks.alolabs.net/sms", savedHttp?.second)
+
+        composeRule.onNodeWithTag("webhook_tab_mqtt").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("mqtt_enabled_switch").performScrollTo().performClick()
+        composeRule.onNodeWithTag("save_mqtt_config_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("broker.alolabs.net", savedMqttHost)
+        assertEquals(8883, savedMqttPort)
+    }
+
+    @Test
+    fun `system health tab displays cpu, battery, memory metrics and filters heartbeat logs`() {
+        var checkTriggered = false
+        val uiState = GatewayUiState(
+            config = GatewayConfig(isGatewayRunning = true, heartbeatIntervalSeconds = 30),
+            systemHealth = SystemHealthSnapshot(
+                cpuLoadPercent = 34,
+                cpuSampleSource = "/proc/stat",
+                batteryPercent = 88,
+                isCharging = true,
+                batteryTempC = 32.5f,
+                batteryVoltageMv = 4120,
+                batteryHealthLabel = "GOOD",
+                memoryUsedMb = 2100L,
+                memoryTotalMb = 4096L,
+                memoryPercent = 51,
+                jvmHeapUsedMb = 48L,
+                jvmHeapMaxMb = 256L,
+                isLowMemory = false,
+                uptimeMillis = 3_665_000L,
+                activeThreadCount = 19,
+                networkType = "WIFI",
+                isOnline = true,
+                watchdogStatus = WatchdogStatus.HEALTHY,
+                watchdogNote = "Foreground relay service & watchdog checks nominal."
+            ),
+            auditLogs = listOf(
+                AuditLogEntity(
+                    id = 1L,
+                    timestamp = 1_700_000_000_000L,
+                    category = "HEARTBEAT",
+                    severity = "INFO",
+                    title = "Watchdog heartbeat • HEALTHY",
+                    detail = "CPU 34% • RAM 51% • Bat 88%"
+                ),
+                AuditLogEntity(
+                    id = 2L,
+                    timestamp = 1_700_000_010_000L,
+                    category = "SERVICE",
+                    severity = "INFO",
+                    title = "Gateway relay service started",
+                    detail = "Reactive DB watcher active"
+                )
+            )
+        )
+
+        composeRule.setContent {
+            AloGatewayTheme {
+                SystemHealthTab(
+                    state = uiState,
+                    onRefreshHealth = { if (it) checkTriggered = true },
+                    onPushTelemetryNow = {},
+                    onOpenWebhooks = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("system_health_tab").assertIsDisplayed()
+        composeRule.onNodeWithTag("watchdog_check_now_button").performClick()
+        assertTrue(checkTriggered)
+
+        composeRule.onNodeWithTag("system_health_tab").performScrollToNode(hasTestTag("health_cpu_card"))
+        composeRule.onNodeWithTag("health_cpu_card").assertIsDisplayed()
+        composeRule.onNodeWithText("34%").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("system_health_tab").performScrollToNode(hasTestTag("health_battery_card"))
+        composeRule.onNodeWithTag("health_battery_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("health_memory_card").assertIsDisplayed()
+        composeRule.onNodeWithText("88%").assertIsDisplayed()
+        composeRule.onNodeWithText("51%").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("system_health_tab").performScrollToNode(hasTestTag("health_log_filter_HEARTBEAT"))
+        composeRule.onNodeWithTag("health_log_filter_HEARTBEAT").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("system_health_tab").performScrollToNode(hasText("Watchdog heartbeat • HEALTHY"))
+        composeRule.onNodeWithText("Watchdog heartbeat • HEALTHY").assertIsDisplayed()
     }
 }

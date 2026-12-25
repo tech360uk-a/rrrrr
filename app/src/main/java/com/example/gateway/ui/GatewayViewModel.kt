@@ -25,6 +25,8 @@ import com.example.gateway.security.QrParseResult
 import com.example.gateway.security.QrProvisioningManager
 import com.example.gateway.server.LocalHttpGatewayServer
 import com.example.gateway.telemetry.DeviceTelemetrySnapshot
+import com.example.gateway.telemetry.SystemHealthSnapshot
+import com.example.gateway.webhook.WebhookEventTypes
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -44,6 +46,8 @@ data class ApiConsoleState(
 data class GatewayUiState(
     val config: GatewayConfig = GatewayConfig(),
     val telemetry: DeviceTelemetrySnapshot? = null,
+    val systemHealth: SystemHealthSnapshot? = null,
+    val healthHistory: List<SystemHealthSnapshot> = emptyList(),
     val jobs: List<SmsJobEntity> = emptyList(),
     val inboundSms: List<InboundSmsEntity> = emptyList(),
     val simConfigs: List<SimConfigEntity> = emptyList(),
@@ -97,7 +101,9 @@ private data class RevealedStateBundle(
     val nodeCreds: Pair<String, String>?,
     val lastOtpResult: ZeroCostOtpDispatchResult?,
     val lastAiOutput: Pair<String, Boolean>?,
-    val pendingProvisioning: ClusterProvisioningPayload?
+    val pendingProvisioning: ClusterProvisioningPayload?,
+    val systemHealth: SystemHealthSnapshot? = null,
+    val healthHistory: List<SystemHealthSnapshot> = emptyList()
 )
 
 private data class OpsUiState(
@@ -122,6 +128,7 @@ class GatewayViewModel(
     private val lastOtpResultFlow = MutableStateFlow<ZeroCostOtpDispatchResult?>(null)
     private val lastAiOutputFlow = MutableStateFlow<Pair<String, Boolean>?>(null)
     private val pendingProvisioningFlow = MutableStateFlow<ClusterProvisioningPayload?>(null)
+    private val healthStateFlow = MutableStateFlow<Pair<SystemHealthSnapshot?, List<SystemHealthSnapshot>>>(null to emptyList())
 
     private val countsFlow = combine(
         repository.queueDepthFlow,
@@ -145,13 +152,13 @@ class GatewayViewModel(
     }
 
     private val revealedKeysFlow = combine(
-        revealedLocalKeyFlow,
-        revealedNodeCredsFlow,
-        lastOtpResultFlow,
-        lastAiOutputFlow,
-        pendingProvisioningFlow
-    ) { localKey, nodeCreds, otpRes, aiOut, pendingProv ->
-        RevealedStateBundle(localKey, nodeCreds, otpRes, aiOut, pendingProv)
+        combine(revealedLocalKeyFlow, revealedNodeCredsFlow) { localKey, nodeCreds -> localKey to nodeCreds },
+        combine(lastOtpResultFlow, lastAiOutputFlow, pendingProvisioningFlow) { otpRes, aiOut, pendingProv ->
+            Triple(otpRes, aiOut, pendingProv)
+        },
+        healthStateFlow
+    ) { (localKey, nodeCreds), (otpRes, aiOut, pendingProv), (health, history) ->
+        RevealedStateBundle(localKey, nodeCreds, otpRes, aiOut, pendingProv, health, history)
     }
 
     private val opsFlow = combine(
@@ -174,6 +181,8 @@ class GatewayViewModel(
         GatewayUiState(
             config = config,
             telemetry = telemetry,
+            systemHealth = ops.revealed.systemHealth,
+            healthHistory = ops.revealed.healthHistory,
             jobs = lists.jobs,
             inboundSms = lists.inbound,
             simConfigs = lists.sims,
@@ -218,6 +227,34 @@ class GatewayViewModel(
         viewModelScope.launch {
             telemetryFlow.value = repository.refreshTelemetry()
             localIpsFlow.value = LocalHttpGatewayServer.discoverLocalIpv4Addresses()
+            appendHealthSnapshot(repository.captureSystemHealth())
+        }
+    }
+
+    fun refreshSystemHealth(recordHeartbeatLog: Boolean = false) {
+        viewModelScope.launch {
+            if (recordHeartbeatLog) {
+                busyFlow.value = true
+                val snap = repository.recordWatchdogHeartbeat("Manual watchdog check")
+                appendHealthSnapshot(snap)
+                if (snap != null) {
+                    setBanner(
+                        "Watchdog ${snap.watchdogStatus.label} • CPU ${snap.cpuLoadPercent}% • RAM ${snap.memoryPercent}% • Bat ${snap.batteryPercent}%",
+                        isError = snap.watchdogStatus.name == "CRITICAL"
+                    )
+                }
+                busyFlow.value = false
+            } else {
+                appendHealthSnapshot(repository.captureSystemHealth())
+            }
+        }
+    }
+
+    private fun appendHealthSnapshot(snapshot: SystemHealthSnapshot?) {
+        if (snapshot == null) return
+        healthStateFlow.update { (_, existing) ->
+            val updated = (existing + snapshot).takeLast(20)
+            snapshot to updated
         }
     }
 
@@ -497,12 +534,24 @@ class GatewayViewModel(
         }
     }
 
-    fun addWebhookEndpoint(label: String, url: String, secret: String) {
+    fun addWebhookEndpoint(
+        label: String,
+        url: String,
+        secret: String,
+        eventsCsv: String = WebhookEventTypes.ALL.joinToString(",")
+    ) {
         viewModelScope.launch {
-            when (val res = repository.addWebhookEndpoint(label, url, secret)) {
+            when (val res = repository.addWebhookEndpoint(label, url, secret, eventsCsv)) {
                 is OperationOutcome.Success -> setBanner(res.message, false)
                 is OperationOutcome.Failure -> setBanner(res.message, true)
             }
+        }
+    }
+
+    fun updateWebhookEndpointEvents(endpoint: WebhookEndpointEntity, eventsCsv: String) {
+        viewModelScope.launch {
+            repository.updateWebhookEndpointEvents(endpoint, eventsCsv)
+            setBanner("Webhook event subscriptions updated.", false)
         }
     }
 
@@ -523,6 +572,65 @@ class GatewayViewModel(
         viewModelScope.launch {
             busyFlow.value = true
             when (val res = repository.testWebhookEndpoint(endpoint)) {
+                is OperationOutcome.Success -> setBanner(res.message, false)
+                is OperationOutcome.Failure -> setBanner(res.message, true)
+            }
+            busyFlow.value = false
+        }
+    }
+
+    fun saveMqttConfig(
+        enabled: Boolean,
+        host: String,
+        port: Int,
+        useTls: Boolean,
+        clientId: String,
+        username: String,
+        password: String?,
+        topicPrefix: String,
+        publishSimTelemetry: Boolean,
+        publishDeliveryReports: Boolean,
+        qos: Int
+    ) {
+        viewModelScope.launch {
+            busyFlow.value = true
+            when (
+                val res = repository.saveMqttConfig(
+                    enabled = enabled,
+                    host = host,
+                    port = port,
+                    useTls = useTls,
+                    clientId = clientId,
+                    username = username,
+                    password = password,
+                    topicPrefix = topicPrefix,
+                    publishSimTelemetry = publishSimTelemetry,
+                    publishDeliveryReports = publishDeliveryReports,
+                    qos = qos
+                )
+            ) {
+                is OperationOutcome.Success -> setBanner(res.message, false)
+                is OperationOutcome.Failure -> setBanner(res.message, true)
+            }
+            busyFlow.value = false
+        }
+    }
+
+    fun testMqttPublish() {
+        viewModelScope.launch {
+            busyFlow.value = true
+            when (val res = repository.testMqttPublish()) {
+                is OperationOutcome.Success -> setBanner(res.message, false)
+                is OperationOutcome.Failure -> setBanner(res.message, true)
+            }
+            busyFlow.value = false
+        }
+    }
+
+    fun pushSimTelemetryNow() {
+        viewModelScope.launch {
+            busyFlow.value = true
+            when (val res = repository.pushSimTelemetryNow()) {
                 is OperationOutcome.Success -> setBanner(res.message, false)
                 is OperationOutcome.Failure -> setBanner(res.message, true)
             }

@@ -45,6 +45,11 @@ import com.example.gateway.sms.SmsDispatcher
 import com.example.gateway.sms.SmsSegmentCalculator
 import com.example.gateway.telemetry.DeviceTelemetryCollector
 import com.example.gateway.telemetry.DeviceTelemetrySnapshot
+import com.example.gateway.telemetry.SystemHealthMonitor
+import com.example.gateway.telemetry.SystemHealthSnapshot
+import com.example.gateway.webhook.MqttPublishConfig
+import com.example.gateway.webhook.MqttTelemetryClient
+import com.example.gateway.webhook.MqttTopicBuilder
 import com.example.gateway.webhook.WebhookDispatcher
 import com.example.gateway.webhook.WebhookEventTypes
 import kotlinx.coroutines.flow.Flow
@@ -77,7 +82,9 @@ class GatewayRepository(
     private val localHttpServer: LocalHttpGatewayServer,
     private val zeroCostOtpRouter: ZeroCostOtpRouter,
     private val aloReEngine: AloReEngine,
-    private val freeAiGatewayClient: FreeAiGatewayClient
+    private val freeAiGatewayClient: FreeAiGatewayClient,
+    private val mqttTelemetryClient: MqttTelemetryClient = MqttTelemetryClient(),
+    private val systemHealthMonitor: SystemHealthMonitor? = null
 ) {
     private val dispatchMutex = Mutex()
     val configFlow: Flow<GatewayConfig> = prefsStore.configFlow
@@ -371,6 +378,13 @@ class GatewayRepository(
             val body = response.body()
             if (response.isSuccessful && body != null && body.ok) {
                 prefsStore.recordHeartbeatResult(true, null)
+                logAudit(
+                    "HEARTBEAT",
+                    AuditSeverity.INFO,
+                    "Heartbeat acknowledged",
+                    "Battery ${snapshot.batteryPercent}% • Net ${snapshot.networkType} • Queue $queueDepth • SIMs ${simConfigs.count { it.isEnabled }}"
+                )
+                pushWatchdogAndTelemetrySilently(config, snapshot, queueDepth, includeTelemetry = config.mqttPublishSimTelemetry)
                 when (body.status?.uppercase()) {
                     "SUSPENDED" -> {
                         prefsStore.updateEnrollmentStatus(EnrollmentStatus.SUSPENDED)
@@ -391,11 +405,13 @@ class GatewayRepository(
             } else {
                 val err = body?.message ?: "HTTP ${response.code()}"
                 prefsStore.recordHeartbeatResult(false, err)
+                logAudit("HEARTBEAT", AuditSeverity.WARN, "Heartbeat rejected", err)
                 OperationOutcome.Failure("Heartbeat rejected: $err", response.code())
             }
         }.getOrElse { ex ->
             val err = ex.message ?: "Connection failed"
             prefsStore.recordHeartbeatResult(false, err)
+            logAudit("HEARTBEAT", AuditSeverity.ERROR, "Heartbeat failed", err)
             OperationOutcome.Failure("Heartbeat failed: $err")
         }
     }
@@ -905,21 +921,29 @@ class GatewayRepository(
             else -> return
         }
         val deviceId = prefsStore.ensureDeviceId()
+        val data = mapOf(
+            "message_id" to job.id,
+            "remote_job_id" to job.remoteJobId,
+            "to" to job.recipient,
+            "status" to status.apiValue,
+            "segment_count" to job.segmentCount,
+            "sim_subscription_id" to job.simSubscriptionId,
+            "error_code" to job.errorCode,
+            "error_message" to job.errorMessage,
+            "timestamp" to (job.deliveredAt ?: job.sentAt ?: System.currentTimeMillis())
+        )
         webhookDispatcher.dispatchEvent(
             eventType = eventType,
             deviceId = deviceId,
-            data = mapOf(
-                "message_id" to job.id,
-                "remote_job_id" to job.remoteJobId,
-                "to" to job.recipient,
-                "status" to status.apiValue,
-                "segment_count" to job.segmentCount,
-                "sim_subscription_id" to job.simSubscriptionId,
-                "error_code" to job.errorCode,
-                "error_message" to job.errorMessage,
-                "timestamp" to (job.deliveredAt ?: job.sentAt ?: System.currentTimeMillis())
-            )
+            data = data
         )
+
+        val config = prefsStore.configFlow.first()
+        if (config.mqttEnabled && config.mqttPublishDeliveryReports && config.mqttHost.isNotBlank()) {
+            val topic = MqttTopicBuilder.deliveryReportTopic(config.mqttTopicPrefix, deviceId)
+            val payload = webhookDispatcher.buildCloudEventJson(eventType, deviceId, data)
+            publishToMqtt(config, deviceId, topic, eventType, payload)
+        }
     }
 
     suspend fun forwardPendingInboundSms() {
@@ -1106,22 +1130,41 @@ class GatewayRepository(
     suspend fun addWebhookEndpoint(
         label: String,
         url: String,
-        signingSecret: String
+        signingSecret: String,
+        eventsCsv: String = WebhookEventTypes.ALL.joinToString(",")
     ): OperationOutcome<WebhookEndpointEntity> {
         val cleanUrl = url.trim()
         if (!cleanUrl.startsWith("https://")) {
             return OperationOutcome.Failure("Webhook URL must use HTTPS (e.g., https://your-server.com/webhook).")
         }
+        val cleanEvents = eventsCsv.split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .joinToString(",")
+            .ifBlank { WebhookEventTypes.ALL.joinToString(",") }
         val endpoint = WebhookEndpointEntity(
             id = "wh-${UUID.randomUUID().toString().take(10)}",
             label = label.trim().ifBlank { "Custom Webhook" },
             url = cleanUrl,
             encryptedSigningSecret = crypto.encrypt(signingSecret.trim()),
-            isEnabled = true
+            isEnabled = true,
+            eventsCsv = cleanEvents
         )
         database.webhookDao().upsertEndpoint(endpoint)
         logAudit("WEBHOOK", AuditSeverity.INFO, "Webhook endpoint added", "${endpoint.label} -> $cleanUrl")
         return OperationOutcome.Success(endpoint, "Webhook endpoint saved.")
+    }
+
+    suspend fun updateWebhookEndpointEvents(endpoint: WebhookEndpointEntity, eventsCsv: String) {
+        val cleanEvents = eventsCsv.split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .joinToString(",")
+            .ifBlank { WebhookEventTypes.ALL.joinToString(",") }
+        database.webhookDao().upsertEndpoint(endpoint.copy(eventsCsv = cleanEvents))
+        logAudit("WEBHOOK", AuditSeverity.INFO, "Webhook subscriptions updated", "${endpoint.label}: $cleanEvents")
     }
 
     suspend fun toggleWebhookEndpoint(id: String, enabled: Boolean) {
@@ -1139,6 +1182,242 @@ class GatewayRepository(
             onSuccess = { code -> OperationOutcome.Success(code, "Webhook test succeeded (HTTP $code).") },
             onFailure = { ex -> OperationOutcome.Failure("Webhook test failed: ${ex.message}") }
         )
+    }
+
+    suspend fun saveMqttConfig(
+        enabled: Boolean,
+        host: String,
+        port: Int,
+        useTls: Boolean,
+        clientId: String,
+        username: String,
+        password: String?,
+        topicPrefix: String,
+        publishSimTelemetry: Boolean,
+        publishDeliveryReports: Boolean,
+        qos: Int
+    ): OperationOutcome<Unit> {
+        val cleanHost = host.trim()
+        if (enabled && cleanHost.isBlank()) {
+            return OperationOutcome.Failure("Enter an MQTT broker host (e.g., broker.alolabs.net) before enabling.")
+        }
+        if (port !in 1..65535) {
+            return OperationOutcome.Failure("MQTT port must be between 1 and 65535.")
+        }
+        val scheme = if (useTls) "mqtts" else "mqtt"
+        prefsStore.saveMqttConfig(
+            enabled = enabled,
+            host = cleanHost,
+            port = port,
+            useTls = useTls,
+            clientId = clientId,
+            username = username,
+            password = password,
+            topicPrefix = topicPrefix,
+            publishSimTelemetry = publishSimTelemetry,
+            publishDeliveryReports = publishDeliveryReports,
+            qos = qos
+        )
+        logAudit(
+            "WEBHOOK",
+            AuditSeverity.INFO,
+            "MQTT broker config saved",
+            "${if (enabled) "ENABLED" else "DISABLED"} • $scheme://$cleanHost:$port • prefix=${MqttTopicBuilder.normalizePrefix(topicPrefix)}"
+        )
+        return OperationOutcome.Success(Unit, "MQTT configuration saved ($scheme://$cleanHost:$port).")
+    }
+
+    suspend fun testMqttPublish(): OperationOutcome<Unit> {
+        val config = prefsStore.configFlow.first()
+        if (config.mqttHost.isBlank()) {
+            return OperationOutcome.Failure("Configure and save an MQTT broker host first.")
+        }
+        val deviceId = prefsStore.ensureDeviceId()
+        val topic = MqttTopicBuilder.heartbeatTopic(config.mqttTopicPrefix, deviceId)
+        val payload = webhookDispatcher.buildCloudEventJson(
+            eventType = WebhookEventTypes.HEARTBEAT_ONLINE,
+            deviceId = deviceId,
+            data = mapOf(
+                "device_id" to deviceId,
+                "test" to true,
+                "status" to "online",
+                "timestamp" to System.currentTimeMillis()
+            )
+        )
+        val result = publishToMqtt(config, deviceId, topic, WebhookEventTypes.HEARTBEAT_ONLINE, payload)
+        return result.fold(
+            onSuccess = { OperationOutcome.Success(Unit, "MQTT test packet published to $topic.") },
+            onFailure = { ex -> OperationOutcome.Failure("MQTT publish failed: ${ex.message}") }
+        )
+    }
+
+    suspend fun captureSystemHealth(): SystemHealthSnapshot? {
+        val monitor = systemHealthMonitor ?: return null
+        val config = prefsStore.configFlow.first()
+        return monitor.captureSnapshot(
+            isGatewayRunning = config.isGatewayRunning,
+            lastHeartbeatAt = config.lastHeartbeatAt,
+            heartbeatIntervalSeconds = config.heartbeatIntervalSeconds
+        )
+    }
+
+    suspend fun recordWatchdogHeartbeat(reason: String = "Scheduled watchdog tick"): SystemHealthSnapshot? {
+        val health = captureSystemHealth() ?: return null
+        val config = prefsStore.configFlow.first()
+        val queueDepth = database.smsJobDao().observeQueueDepth().first()
+        val severity = when (health.watchdogStatus.name) {
+            "CRITICAL" -> AuditSeverity.ERROR
+            "WARNING" -> AuditSeverity.WARN
+            else -> AuditSeverity.INFO
+        }
+        logAudit(
+            "HEARTBEAT",
+            severity,
+            "Watchdog heartbeat • ${health.watchdogStatus.label}",
+            "$reason • CPU ${health.cpuLoadPercent}% • RAM ${health.memoryPercent}% • Bat ${health.batteryPercent}% • Q:$queueDepth"
+        )
+        if (!config.hasDeviceToken && (config.mqttEnabled || database.webhookDao().getEnabledEndpoints().isNotEmpty())) {
+            val snapshot = telemetryCollector.captureAndSyncSimConfigs()
+            pushWatchdogAndTelemetrySilently(config, snapshot, queueDepth, includeTelemetry = config.mqttPublishSimTelemetry)
+        }
+        return health
+    }
+
+    suspend fun pushSimTelemetryNow(): OperationOutcome<Int> {
+        val config = prefsStore.configFlow.first()
+        val deviceId = prefsStore.ensureDeviceId()
+        val snapshot = telemetryCollector.captureAndSyncSimConfigs()
+        val simConfigs = database.simConfigDao().getAllSync()
+        val queueDepth = database.smsJobDao().observeQueueDepth().first()
+        val health = captureSystemHealth()
+        val data = buildSimTelemetryData(deviceId, snapshot, simConfigs, queueDepth, health)
+
+        val httpCount = webhookDispatcher.dispatchEvent(
+            eventType = WebhookEventTypes.SIM_TELEMETRY,
+            deviceId = deviceId,
+            data = data
+        )
+
+        var mqttOk = false
+        var mqttErr: String? = null
+        if (config.mqttEnabled && config.mqttHost.isNotBlank()) {
+            val topic = MqttTopicBuilder.simTelemetryTopic(config.mqttTopicPrefix, deviceId)
+            val payload = webhookDispatcher.buildCloudEventJson(WebhookEventTypes.SIM_TELEMETRY, deviceId, data)
+            publishToMqtt(config, deviceId, topic, WebhookEventTypes.SIM_TELEMETRY, payload)
+                .onSuccess { mqttOk = true }
+                .onFailure { mqttErr = it.message }
+        }
+
+        val totalSucceeded = httpCount + if (mqttOk) 1 else 0
+        val hasHttpEndpoints = database.webhookDao().getEnabledEndpoints().isNotEmpty()
+        val hasMqtt = config.mqttEnabled && config.mqttHost.isNotBlank()
+        if (!hasHttpEndpoints && !hasMqtt) {
+            return OperationOutcome.Failure("Add an HTTPS webhook or enable an MQTT broker first.")
+        }
+
+        logAudit(
+            "TELEMETRY",
+            if (totalSucceeded > 0) AuditSeverity.INFO else AuditSeverity.WARN,
+            "SIM telemetry pushed ($totalSucceeded target(s))",
+            "HTTP=$httpCount • MQTT=${if (mqttOk) "OK" else (mqttErr ?: "OFF")} • SIMs=${snapshot.sims.size}"
+        )
+
+        return if (totalSucceeded > 0) {
+            OperationOutcome.Success(
+                totalSucceeded,
+                "SIM telemetry pushed (HTTP: $httpCount, MQTT: ${if (mqttOk) "OK" else "skipped/failed"})."
+            )
+        } else {
+            OperationOutcome.Failure("Telemetry push failed. ${mqttErr ?: "Check webhook URLs and delivery log."}")
+        }
+    }
+
+    private suspend fun pushWatchdogAndTelemetrySilently(
+        config: GatewayConfig,
+        snapshot: DeviceTelemetrySnapshot,
+        queueDepth: Int,
+        includeTelemetry: Boolean
+    ) {
+        val deviceId = prefsStore.ensureDeviceId()
+        val simConfigs = database.simConfigDao().getAllSync()
+        val health = captureSystemHealth()
+        val data = buildSimTelemetryData(deviceId, snapshot, simConfigs, queueDepth, health)
+        webhookDispatcher.dispatchEvent(WebhookEventTypes.WATCHDOG_HEARTBEAT, deviceId, data)
+        if (includeTelemetry) {
+            webhookDispatcher.dispatchEvent(WebhookEventTypes.SIM_TELEMETRY, deviceId, data)
+        }
+        if (config.mqttEnabled && config.mqttHost.isNotBlank()) {
+            val hbTopic = MqttTopicBuilder.heartbeatTopic(config.mqttTopicPrefix, deviceId)
+            val hbPayload = webhookDispatcher.buildCloudEventJson(WebhookEventTypes.WATCHDOG_HEARTBEAT, deviceId, data)
+            publishToMqtt(config, deviceId, hbTopic, WebhookEventTypes.WATCHDOG_HEARTBEAT, hbPayload)
+            if (includeTelemetry) {
+                val telTopic = MqttTopicBuilder.simTelemetryTopic(config.mqttTopicPrefix, deviceId)
+                val telPayload = webhookDispatcher.buildCloudEventJson(WebhookEventTypes.SIM_TELEMETRY, deviceId, data)
+                publishToMqtt(config, deviceId, telTopic, WebhookEventTypes.SIM_TELEMETRY, telPayload)
+            }
+        }
+    }
+
+    private fun buildSimTelemetryData(
+        deviceId: String,
+        snapshot: DeviceTelemetrySnapshot,
+        simConfigs: List<SimConfigEntity>,
+        queueDepth: Int,
+        health: SystemHealthSnapshot?
+    ): Map<String, Any?> {
+        val configMap = simConfigs.associateBy { it.subscriptionId }
+        val simsSummary = snapshot.sims.joinToString("; ") { sim ->
+            val enabled = configMap[sim.subscriptionId]?.isEnabled ?: true
+            "slot=${sim.slotIndex + 1},carrier=${sim.operatorName},mccmnc=${sim.mccMnc},dbm=${sim.signalDbm ?: -999},roaming=${sim.isRoaming},net=${sim.networkType},enabled=$enabled"
+        }
+        return mapOf(
+            "device_id" to deviceId,
+            "battery_percent" to snapshot.batteryPercent,
+            "is_charging" to snapshot.isCharging,
+            "network_type" to snapshot.networkType,
+            "is_online" to snapshot.isOnline,
+            "queue_depth" to queueDepth,
+            "active_sim_count" to simConfigs.count { it.isEnabled },
+            "primary_signal_dbm" to snapshot.primarySignalDbm,
+            "sims_summary" to simsSummary,
+            "cpu_load_percent" to health?.cpuLoadPercent,
+            "memory_percent" to health?.memoryPercent,
+            "memory_used_mb" to health?.memoryUsedMb,
+            "memory_total_mb" to health?.memoryTotalMb,
+            "battery_temp_c" to health?.batteryTempC,
+            "watchdog_status" to health?.watchdogStatus?.label,
+            "captured_at" to snapshot.capturedAt
+        )
+    }
+
+    private suspend fun publishToMqtt(
+        config: GatewayConfig,
+        deviceId: String,
+        topic: String,
+        eventType: String,
+        payloadJson: String
+    ): Result<Unit> {
+        val scheme = if (config.mqttUseTls) "mqtts" else "mqtt"
+        val targetUri = "$scheme://${config.mqttHost}:${config.mqttPort}/$topic"
+        val password = prefsStore.getDecryptedMqttPassword()
+        val publishConfig = MqttPublishConfig(
+            host = config.mqttHost,
+            port = config.mqttPort,
+            useTls = config.mqttUseTls,
+            clientId = config.mqttClientId.ifBlank { "alo-${deviceId.takeLast(8)}" },
+            username = config.mqttUsername,
+            password = password
+        )
+        val result = mqttTelemetryClient.publish(publishConfig, topic, payloadJson, qos = config.mqttQos)
+        result.onSuccess {
+            prefsStore.recordMqttPublishResult(true, null)
+            webhookDispatcher.recordExternalDelivery("mqtt", eventType, targetUri, true, "MQTT QoS ${config.mqttQos} ACK")
+        }.onFailure { ex ->
+            val err = ex.message ?: "MQTT error"
+            prefsStore.recordMqttPublishResult(false, err)
+            webhookDispatcher.recordExternalDelivery("mqtt", eventType, targetUri, false, err)
+        }
+        return result
     }
 
     suspend fun toggleLocalHttpServer(enabled: Boolean, port: Int): OperationOutcome<String> {

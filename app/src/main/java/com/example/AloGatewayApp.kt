@@ -13,6 +13,8 @@ import com.example.gateway.sms.SmsDispatcher
 import com.example.gateway.sms.SmsPermissionChecker
 import com.example.gateway.telemetry.DeviceTelemetryCollector
 import com.example.gateway.telemetry.SimInfoManager
+import com.example.gateway.telemetry.SystemHealthMonitor
+import com.example.gateway.webhook.MqttTelemetryClient
 import com.example.gateway.webhook.WebhookDispatcher
 
 import com.example.gateway.alore.AloReEngine
@@ -58,6 +60,8 @@ class AppContainer(context: Context) {
         aloReEngine = aloReEngine,
         freeAiClient = freeAiGatewayClient
     )
+    val systemHealthMonitor: SystemHealthMonitor = SystemHealthMonitor(context)
+    val mqttTelemetryClient: MqttTelemetryClient = MqttTelemetryClient()
     val webhookDispatcher: WebhookDispatcher = WebhookDispatcher(
         webhookDao = database.webhookDao(),
         crypto = crypto
@@ -82,7 +86,9 @@ class AppContainer(context: Context) {
         localHttpServer = localHttpServer,
         zeroCostOtpRouter = zeroCostOtpRouter,
         aloReEngine = aloReEngine,
-        freeAiGatewayClient = freeAiGatewayClient
+        freeAiGatewayClient = freeAiGatewayClient,
+        mqttTelemetryClient = mqttTelemetryClient,
+        systemHealthMonitor = systemHealthMonitor
     )
     val webRtcClient: AloWebRtcClient = AloWebRtcClient(context)
     val signalingClient: AloSignalingSocketClient = AloSignalingSocketClient(networkClient.httpClient)

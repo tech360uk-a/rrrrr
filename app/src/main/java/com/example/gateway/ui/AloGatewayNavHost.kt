@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.ListAlt
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SimCard
+import androidx.compose.material.icons.filled.Webhook
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -67,6 +68,7 @@ import com.example.gateway.ui.screens.OverviewScreen
 import com.example.gateway.ui.screens.QueueScreen
 import com.example.gateway.ui.screens.SecurityScreen
 import com.example.gateway.ui.screens.SimsScreen
+import com.example.gateway.ui.screens.WebhookConfigScreen
 import com.example.ui.theme.AmberTelemetry
 import com.example.ui.theme.EmeraldSignal
 
@@ -78,6 +80,7 @@ const val ROUTE_API_HUB = "api_hub"
 const val ROUTE_SECURITY = "security"
 const val ROUTE_ENROLLMENT = "enrollment"
 const val ROUTE_DISPATCH_CONSOLE = "dispatch_console"
+const val ROUTE_WEBHOOKS = "webhooks"
 
 private data class NavDestination(
     val route: String,
@@ -97,6 +100,7 @@ private val BOTTOM_DESTINATIONS = listOf(
 private val RAIL_DESTINATIONS = BOTTOM_DESTINATIONS +
     listOf(
         NavDestination(ROUTE_DISPATCH_CONSOLE, R.string.nav_dispatch_console, Icons.AutoMirrored.Filled.Send, "nav_dispatch_console"),
+        NavDestination(ROUTE_WEBHOOKS, R.string.nav_webhooks, Icons.Default.Webhook, "nav_webhooks"),
         NavDestination(ROUTE_SECURITY, R.string.nav_settings, Icons.Default.Security, "nav_security")
     )
 
@@ -275,7 +279,10 @@ fun AloGatewayRoot(
                                 onDismissRevealedNodeSecret = viewModel::clearRevealedNodeCredentials,
                                 onOpenEnrollment = { navigateTo(ROUTE_ENROLLMENT) },
                                 onOpenDispatchConsole = { navigateTo(ROUTE_DISPATCH_CONSOLE) },
-                                onOpenDeliveryReports = { navigateTo(ROUTE_QUEUE) }
+                                onOpenDeliveryReports = { navigateTo(ROUTE_QUEUE) },
+                                onOpenWebhooks = { navigateTo(ROUTE_WEBHOOKS) },
+                                onRefreshHealth = viewModel::refreshSystemHealth,
+                                onPushTelemetryNow = viewModel::pushSimTelemetryNow
                             )
                         }
                         composable(ROUTE_CALLS) {
@@ -301,7 +308,9 @@ fun AloGatewayRoot(
                                 onRequestPermissions = { permissionLauncher.launch(requiredPermissions) },
                                 onToggleSim = viewModel::toggleSimEnabled,
                                 onUpdateLimit = viewModel::updateSimLimit,
-                                onSelectPreferredSim = viewModel::setPreferredSim
+                                onSelectPreferredSim = viewModel::setPreferredSim,
+                                onOpenWebhooks = { navigateTo(ROUTE_WEBHOOKS) },
+                                onPushTelemetryNow = viewModel::pushSimTelemetryNow
                             )
                         }
                         composable(ROUTE_API_HUB) {
@@ -388,6 +397,24 @@ fun AloGatewayRoot(
                                 onRetryAllFailed = viewModel::retryAllFailedJobs,
                                 onClearPendingQueue = viewModel::clearPendingBatchQueue,
                                 onOpenDeliveryReports = { navigateTo(ROUTE_QUEUE) }
+                            )
+                        }
+                        composable(ROUTE_WEBHOOKS) {
+                            WebhookConfigScreen(
+                                state = state,
+                                onBack = {
+                                    if (!navController.popBackStack()) {
+                                        navigateTo(ROUTE_OVERVIEW)
+                                    }
+                                },
+                                onAddWebhook = viewModel::addWebhookEndpoint,
+                                onUpdateWebhookEvents = viewModel::updateWebhookEndpointEvents,
+                                onToggleWebhook = viewModel::toggleWebhookEndpoint,
+                                onDeleteWebhook = viewModel::deleteWebhookEndpoint,
+                                onTestWebhook = viewModel::testWebhookEndpoint,
+                                onSaveMqttConfig = viewModel::saveMqttConfig,
+                                onTestMqttPublish = viewModel::testMqttPublish,
+                                onPushSimTelemetryNow = viewModel::pushSimTelemetryNow
                             )
                         }
                     }

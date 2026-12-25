@@ -22,9 +22,11 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Router
+import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.SignalCellularAlt
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.Webhook
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -66,6 +68,8 @@ fun SimsScreen(
     onToggleSim: (subId: Int, enabled: Boolean) -> Unit,
     onUpdateLimit: (subId: Int, newLimit: Int) -> Unit,
     onSelectPreferredSim: (subId: Int) -> Unit,
+    onOpenWebhooks: () -> Unit = {},
+    onPushTelemetryNow: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val liveSims = state.telemetry?.sims.orEmpty()
@@ -162,6 +166,38 @@ fun SimsScreen(
                         accentColor = if (totalFailedToday > 0) AmberTelemetry else EmeraldSignal,
                         modifier = Modifier.weight(1f)
                     )
+                }
+            }
+        }
+
+        // Quick HTTP/MQTT Telemetry Push Action Bar
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onPushTelemetryNow,
+                    enabled = !state.isBusy,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("sims_push_telemetry_button")
+                ) {
+                    Icon(Icons.Default.Sensors, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Push Telemetry")
+                }
+                OutlinedButton(
+                    onClick = onOpenWebhooks,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("sims_open_webhooks_button")
+                ) {
+                    Icon(Icons.Default.Webhook, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("HTTP / MQTT")
                 }
             }
         }

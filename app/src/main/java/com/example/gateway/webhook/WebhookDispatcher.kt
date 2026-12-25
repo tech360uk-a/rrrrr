@@ -22,6 +22,18 @@ object WebhookEventTypes {
     const val MESSAGE_DELIVERED = "message.phone.delivered"
     const val MESSAGE_FAILED = "message.send.failed"
     const val HEARTBEAT_ONLINE = "phone.heartbeat.online"
+    const val SIM_TELEMETRY = "phone.sim.telemetry"
+    const val WATCHDOG_HEARTBEAT = "phone.watchdog.heartbeat"
+
+    val ALL = listOf(
+        SIM_TELEMETRY,
+        MESSAGE_SENT,
+        MESSAGE_DELIVERED,
+        MESSAGE_FAILED,
+        MESSAGE_RECEIVED,
+        HEARTBEAT_ONLINE,
+        WATCHDOG_HEARTBEAT
+    )
 }
 
 /**
@@ -44,18 +56,43 @@ class WebhookDispatcher(
         eventType: String,
         deviceId: String,
         data: Map<String, Any?>
-    ) {
+    ): Int {
         val endpoints = webhookDao.getEnabledEndpoints()
             .filter { ep ->
-                val subscribed = ep.eventsCsv.split(",").map { it.trim() }
+                val subscribed = ep.eventsCsv.split(",").map { it.trim() }.filter { it.isNotEmpty() }
                 subscribed.isEmpty() || eventType in subscribed || "*" in subscribed
             }
-        if (endpoints.isEmpty()) return
+        if (endpoints.isEmpty()) return 0
 
         val payload = buildCloudEventJson(eventType, deviceId, data)
+        var deliveredCount = 0
         for (endpoint in endpoints) {
-            deliverToEndpoint(endpoint, eventType, payload)
+            if (deliverToEndpoint(endpoint, eventType, payload).isSuccess) {
+                deliveredCount++
+            }
         }
+        return deliveredCount
+    }
+
+    suspend fun recordExternalDelivery(
+        sourceId: String,
+        eventType: String,
+        targetUri: String,
+        success: Boolean,
+        note: String
+    ) {
+        webhookDao.insertDelivery(
+            WebhookDeliveryEntity(
+                webhookId = sourceId,
+                eventType = eventType,
+                targetUrl = targetUri,
+                httpStatus = if (success) 200 else null,
+                success = success,
+                responseNote = note,
+                attemptedAt = System.currentTimeMillis()
+            )
+        )
+        webhookDao.trimOldDeliveries()
     }
 
     suspend fun sendTestPing(endpoint: WebhookEndpointEntity, deviceId: String): Result<Int> {

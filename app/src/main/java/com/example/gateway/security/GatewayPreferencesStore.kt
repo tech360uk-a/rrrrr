@@ -58,7 +58,21 @@ data class GatewayConfig(
     val hasLocalServerApiKey: Boolean = false,
     val maskedLocalServerApiKey: String = "Not generated",
     val e2eeEnabled: Boolean = false,
-    val hasE2eePassphrase: Boolean = false
+    val hasE2eePassphrase: Boolean = false,
+    val mqttEnabled: Boolean = false,
+    val mqttHost: String = "",
+    val mqttPort: Int = 8883,
+    val mqttUseTls: Boolean = true,
+    val mqttClientId: String = "",
+    val mqttUsername: String = "",
+    val hasMqttPassword: Boolean = false,
+    val mqttTopicPrefix: String = "alo/gateway",
+    val mqttPublishSimTelemetry: Boolean = true,
+    val mqttPublishDeliveryReports: Boolean = true,
+    val mqttQos: Int = 1,
+    val mqttLastPublishedAt: Long = 0L,
+    val mqttLastPublishOk: Boolean? = null,
+    val mqttLastError: String? = null
 )
 
 class GatewayPreferencesStore(
@@ -92,6 +106,21 @@ class GatewayPreferencesStore(
         val ENC_LOCAL_API_KEY = stringPreferencesKey("enc_local_api_key")
         val E2EE_ENABLED = booleanPreferencesKey("e2ee_enabled")
         val ENC_E2EE_PASSPHRASE = stringPreferencesKey("enc_e2ee_passphrase")
+
+        val MQTT_ENABLED = booleanPreferencesKey("mqtt_enabled")
+        val MQTT_HOST = stringPreferencesKey("mqtt_host")
+        val MQTT_PORT = intPreferencesKey("mqtt_port")
+        val MQTT_USE_TLS = booleanPreferencesKey("mqtt_use_tls")
+        val MQTT_CLIENT_ID = stringPreferencesKey("mqtt_client_id")
+        val MQTT_USERNAME = stringPreferencesKey("mqtt_username")
+        val ENC_MQTT_PASSWORD = stringPreferencesKey("enc_mqtt_password")
+        val MQTT_TOPIC_PREFIX = stringPreferencesKey("mqtt_topic_prefix")
+        val MQTT_PUBLISH_SIM_TELEMETRY = booleanPreferencesKey("mqtt_publish_sim_telemetry")
+        val MQTT_PUBLISH_DELIVERY_REPORTS = booleanPreferencesKey("mqtt_publish_delivery_reports")
+        val MQTT_QOS = intPreferencesKey("mqtt_qos")
+        val MQTT_LAST_PUBLISHED_AT = longPreferencesKey("mqtt_last_published_at")
+        val MQTT_LAST_PUBLISH_OK = booleanPreferencesKey("mqtt_last_publish_ok")
+        val MQTT_LAST_ERROR = stringPreferencesKey("mqtt_last_error")
     }
 
     val configFlow: Flow<GatewayConfig> = context.gatewayDataStore.data.map { prefs ->
@@ -100,6 +129,7 @@ class GatewayPreferencesStore(
         val rawApiKey = crypto.decrypt(prefs[Keys.ENC_PUBLIC_API_KEY].orEmpty())
         val rawLocalKey = crypto.decrypt(prefs[Keys.ENC_LOCAL_API_KEY].orEmpty())
         val rawE2ee = crypto.decrypt(prefs[Keys.ENC_E2EE_PASSPHRASE].orEmpty())
+        val rawMqttPass = crypto.decrypt(prefs[Keys.ENC_MQTT_PASSWORD].orEmpty())
         val statusName = prefs[Keys.ENROLLMENT_STATUS] ?: EnrollmentStatus.UNENROLLED.name
         val status = runCatching { EnrollmentStatus.valueOf(statusName) }
             .getOrDefault(EnrollmentStatus.UNENROLLED)
@@ -135,7 +165,21 @@ class GatewayPreferencesStore(
             hasLocalServerApiKey = rawLocalKey.isNotBlank(),
             maskedLocalServerApiKey = crypto.maskCredential(rawLocalKey),
             e2eeEnabled = prefs[Keys.E2EE_ENABLED] ?: false,
-            hasE2eePassphrase = rawE2ee.isNotBlank()
+            hasE2eePassphrase = rawE2ee.isNotBlank(),
+            mqttEnabled = prefs[Keys.MQTT_ENABLED] ?: false,
+            mqttHost = prefs[Keys.MQTT_HOST].orEmpty(),
+            mqttPort = prefs[Keys.MQTT_PORT] ?: 8883,
+            mqttUseTls = prefs[Keys.MQTT_USE_TLS] ?: true,
+            mqttClientId = prefs[Keys.MQTT_CLIENT_ID].orEmpty(),
+            mqttUsername = prefs[Keys.MQTT_USERNAME].orEmpty(),
+            hasMqttPassword = rawMqttPass.isNotBlank(),
+            mqttTopicPrefix = prefs[Keys.MQTT_TOPIC_PREFIX] ?: "alo/gateway",
+            mqttPublishSimTelemetry = prefs[Keys.MQTT_PUBLISH_SIM_TELEMETRY] ?: true,
+            mqttPublishDeliveryReports = prefs[Keys.MQTT_PUBLISH_DELIVERY_REPORTS] ?: true,
+            mqttQos = (prefs[Keys.MQTT_QOS] ?: 1).coerceIn(0, 1),
+            mqttLastPublishedAt = prefs[Keys.MQTT_LAST_PUBLISHED_AT] ?: 0L,
+            mqttLastPublishOk = prefs[Keys.MQTT_LAST_PUBLISH_OK],
+            mqttLastError = prefs[Keys.MQTT_LAST_ERROR]
         )
     }
 
@@ -335,6 +379,57 @@ class GatewayPreferencesStore(
                 prefs.remove(Keys.LAST_HEARTBEAT_ERROR)
             } else {
                 prefs[Keys.LAST_HEARTBEAT_ERROR] = error
+            }
+        }
+    }
+
+    suspend fun saveMqttConfig(
+        enabled: Boolean,
+        host: String,
+        port: Int,
+        useTls: Boolean,
+        clientId: String,
+        username: String,
+        password: String?,
+        topicPrefix: String,
+        publishSimTelemetry: Boolean,
+        publishDeliveryReports: Boolean,
+        qos: Int
+    ) {
+        context.gatewayDataStore.edit { prefs ->
+            prefs[Keys.MQTT_ENABLED] = enabled
+            prefs[Keys.MQTT_HOST] = host.trim()
+            prefs[Keys.MQTT_PORT] = port.coerceIn(1, 65535)
+            prefs[Keys.MQTT_USE_TLS] = useTls
+            prefs[Keys.MQTT_CLIENT_ID] = clientId.trim()
+            prefs[Keys.MQTT_USERNAME] = username.trim()
+            if (password != null) {
+                if (password.isBlank()) {
+                    prefs.remove(Keys.ENC_MQTT_PASSWORD)
+                } else {
+                    prefs[Keys.ENC_MQTT_PASSWORD] = crypto.encrypt(password)
+                }
+            }
+            prefs[Keys.MQTT_TOPIC_PREFIX] = topicPrefix.trim().trim('/').ifBlank { "alo/gateway" }
+            prefs[Keys.MQTT_PUBLISH_SIM_TELEMETRY] = publishSimTelemetry
+            prefs[Keys.MQTT_PUBLISH_DELIVERY_REPORTS] = publishDeliveryReports
+            prefs[Keys.MQTT_QOS] = qos.coerceIn(0, 1)
+        }
+    }
+
+    suspend fun getDecryptedMqttPassword(): String {
+        val enc = context.gatewayDataStore.data.first()[Keys.ENC_MQTT_PASSWORD].orEmpty()
+        return crypto.decrypt(enc)
+    }
+
+    suspend fun recordMqttPublishResult(ok: Boolean, error: String?) {
+        context.gatewayDataStore.edit { prefs ->
+            prefs[Keys.MQTT_LAST_PUBLISHED_AT] = System.currentTimeMillis()
+            prefs[Keys.MQTT_LAST_PUBLISH_OK] = ok
+            if (error == null) {
+                prefs.remove(Keys.MQTT_LAST_ERROR)
+            } else {
+                prefs[Keys.MQTT_LAST_ERROR] = error
             }
         }
     }

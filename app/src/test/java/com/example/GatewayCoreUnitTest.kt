@@ -32,7 +32,11 @@ import com.example.gateway.sms.SMSBroadcastReceiver
 import com.example.gateway.sms.SmsAccessCheckResult
 import com.example.gateway.sms.SmsSegmentCalculator
 import com.example.gateway.telemetry.SimInfoManager
+import com.example.gateway.telemetry.SystemHealthMonitor
+import com.example.gateway.telemetry.WatchdogStatus
 import com.example.gateway.ui.screens.buildDeliveryReportItems
+import com.example.gateway.webhook.MqttTelemetryClient
+import com.example.gateway.webhook.MqttTopicBuilder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -606,5 +610,89 @@ class GatewayCoreUnitTest {
         assertEquals("job-delivered", reports[2].id)
         assertFalse(reports[2].canRetry)
         assertEquals(2_000L, reports[2].deliveredAt)
+    }
+
+    @Test
+    fun `mqtt v311 packet encoder and topic builder generate valid wire frames`() {
+        assertEquals("alo/gateway/node-1/telemetry", MqttTopicBuilder.simTelemetryTopic("/alo/gateway/", "node-1"))
+        assertEquals("alo/gateway/node-1/delivery", MqttTopicBuilder.deliveryReportTopic("  ", "node-1"))
+        assertEquals("corp/sms/node-1/heartbeat", MqttTopicBuilder.heartbeatTopic("corp/sms", "node-1"))
+
+        val connect = MqttTelemetryClient.encodeConnect(
+            clientId = "alo-test",
+            username = "gw",
+            password = "pw",
+            keepAliveSeconds = 30
+        )
+        assertEquals(0x10, connect[0].toInt() and 0xFF) // CONNECT packet type
+        // Remaining length byte followed by 0x00, 0x04, 'M','Q','T','T', 0x04 (v3.1.1)
+        assertEquals(0x00, connect[2].toInt() and 0xFF)
+        assertEquals(0x04, connect[3].toInt() and 0xFF)
+        assertEquals('M'.code, connect[4].toInt() and 0xFF)
+        assertEquals('Q'.code, connect[5].toInt() and 0xFF)
+        assertEquals('T'.code, connect[6].toInt() and 0xFF)
+        assertEquals('T'.code, connect[7].toInt() and 0xFF)
+        assertEquals(0x04, connect[8].toInt() and 0xFF)
+        assertEquals(0xC2, connect[9].toInt() and 0xFF) // username + password + clean session
+
+        val publishQos1 = MqttTelemetryClient.encodePublish(
+            topic = "alo/test",
+            payload = "{\"ok\":true}".toByteArray(),
+            qos = 1,
+            retain = false,
+            packetId = 7
+        )
+        assertEquals(0x32, publishQos1[0].toInt() and 0xFF) // PUBLISH with QoS 1
+        assertEquals(0xE0, MqttTelemetryClient.encodeDisconnect()[0].toInt() and 0xFF)
+        assertEquals(listOf(0x80, 0x01), MqttTelemetryClient.encodeRemainingLength(128).map { it.toInt() and 0xFF })
+    }
+
+    @Test
+    fun `system health monitor computes cpu delta, memory percent, watchdog status, and uptime`() {
+        assertEquals(25, SystemHealthMonitor.computeCpuPercent(idle1 = 700, total1 = 1000, idle2 = 1000, total2 = 1400))
+        assertEquals(63, SystemHealthMonitor.computeMemoryPercent(usedMb = 2500, totalMb = 4000))
+        assertEquals(0, SystemHealthMonitor.computeMemoryPercent(usedMb = 100, totalMb = 0))
+
+        val healthy = SystemHealthMonitor.classifyWatchdogStatus(
+            isGatewayRunning = true,
+            lastHeartbeatAt = 95_000L,
+            nowMillis = 100_000L,
+            heartbeatIntervalSeconds = 30,
+            batteryPercent = 82,
+            isCharging = true,
+            memoryPercent = 54,
+            isLowMemory = false,
+            isOnline = true
+        )
+        assertEquals(WatchdogStatus.HEALTHY, healthy.first)
+
+        val warning = SystemHealthMonitor.classifyWatchdogStatus(
+            isGatewayRunning = true,
+            lastHeartbeatAt = 1_000L,
+            nowMillis = 200_000L,
+            heartbeatIntervalSeconds = 30,
+            batteryPercent = 70,
+            isCharging = false,
+            memoryPercent = 50,
+            isLowMemory = false,
+            isOnline = true
+        )
+        assertEquals(WatchdogStatus.WARNING, warning.first)
+
+        val critical = SystemHealthMonitor.classifyWatchdogStatus(
+            isGatewayRunning = true,
+            lastHeartbeatAt = 95_000L,
+            nowMillis = 100_000L,
+            heartbeatIntervalSeconds = 30,
+            batteryPercent = 8,
+            isCharging = false,
+            memoryPercent = 60,
+            isLowMemory = false,
+            isOnline = true
+        )
+        assertEquals(WatchdogStatus.CRITICAL, critical.first)
+
+        assertEquals("1d 2h 3m", SystemHealthMonitor.formatUptime((86_400L + 7_200L + 180L) * 1000L))
+        assertEquals("4m 15s", SystemHealthMonitor.formatUptime(255_000L))
     }
 }

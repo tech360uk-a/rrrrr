@@ -252,7 +252,10 @@ class SmsGatewayService : Service() {
 
                 val now = System.currentTimeMillis()
                 if (now - lastHeartbeatAt >= config.heartbeatIntervalSeconds * 1000L) {
-                    repo.sendHeartbeat()
+                    if (config.hasDeviceToken) {
+                        repo.sendHeartbeat()
+                    }
+                    repo.recordWatchdogHeartbeat("Foreground service tick")
                     lastHeartbeatAt = now
                 }
 

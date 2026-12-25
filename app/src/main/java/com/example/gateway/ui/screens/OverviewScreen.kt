@@ -23,22 +23,32 @@ import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.BatteryStd
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.HealthAndSafety
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Queue
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.Webhook
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,6 +74,7 @@ import com.example.ui.theme.CyanElectric
 import com.example.ui.theme.EmeraldSignal
 import com.example.ui.theme.MonoBodyStyle
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OverviewScreen(
     state: GatewayUiState,
@@ -77,15 +88,50 @@ fun OverviewScreen(
     onOpenEnrollment: () -> Unit = {},
     onOpenDispatchConsole: () -> Unit = {},
     onOpenDeliveryReports: () -> Unit = {},
+    onOpenWebhooks: () -> Unit = {},
+    onRefreshHealth: (recordHeartbeat: Boolean) -> Unit = {},
+    onPushTelemetryNow: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val telemetry = state.telemetry
     val config = state.config
     val needsPermissions = telemetry != null &&
         (!telemetry.hasSendSmsPermission || !telemetry.hasReadPhoneStatePermission || !telemetry.hasReceiveSmsPermission)
 
+    Column(modifier = modifier.fillMaxSize()) {
+        PrimaryTabRow(selectedTabIndex = selectedTab) {
+            Tab(
+                selected = selectedTab == 0,
+                onClick = { selectedTab = 0 },
+                text = { Text("Node Overview") },
+                icon = { Icon(Icons.Default.Dashboard, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                modifier = Modifier.testTag("overview_tab_overview")
+            )
+            Tab(
+                selected = selectedTab == 1,
+                onClick = {
+                    selectedTab = 1
+                    onRefreshHealth(false)
+                },
+                text = { Text("Health & Watchdog") },
+                icon = { Icon(Icons.Default.HealthAndSafety, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                modifier = Modifier.testTag("overview_tab_health")
+            )
+        }
+
+        if (selectedTab == 1) {
+            SystemHealthTab(
+                state = state,
+                onRefreshHealth = onRefreshHealth,
+                onPushTelemetryNow = onPushTelemetryNow,
+                onOpenWebhooks = onOpenWebhooks
+            )
+            return@Column
+        }
+
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -451,6 +497,46 @@ fun OverviewScreen(
             }
         }
 
+        // HTTP / MQTT Webhook Telemetry Launcher
+        item {
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, EmeraldSignal.copy(alpha = 0.45f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text("HTTP & MQTT Telemetry Webhooks", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "Push live SIM signal telemetry and SMS delivery receipts to external HTTPS or MQTT servers.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    OutlinedButton(
+                        onClick = onOpenWebhooks,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("overview_open_webhooks_button")
+                    ) {
+                        Icon(Icons.Default.Webhook, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Webhooks")
+                    }
+                }
+            }
+        }
+
         // Device Registration Card
         item {
             NodeRegistrationCard(
@@ -460,6 +546,7 @@ fun OverviewScreen(
                 onDismissRevealedSecret = onDismissRevealedNodeSecret
             )
         }
+    }
     }
 }
 
