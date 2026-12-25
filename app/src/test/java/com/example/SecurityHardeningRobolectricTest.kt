@@ -133,6 +133,77 @@ class SecurityHardeningRobolectricTest {
         }
     }
 
+    @Test fun `Room upgrades populated version 6 jobs and OTP records through both migrations`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val name = "security-migration-v6-${System.nanoTime()}"
+        val path = context.getDatabasePath(name)
+        try {
+            val current = Room.databaseBuilder(context, AloGatewayDatabase::class.java, name).build()
+            try {
+                assertTrue(current.smsJobDao().insertIfAbsent(job("legacy-job", "original-scope")) != -1L)
+                current.otpRecordDao().upsert(OtpRecordEntity("legacy-otp", "COMPANY_A", "old-project", "old-org",
+                    "+8801711000001", "", "hash", "SIM", expiresAt = Long.MAX_VALUE))
+            } finally {
+                current.close()
+            }
+            SQLiteDatabase.openDatabase(path.absolutePath, null, SQLiteDatabase.OPEN_READWRITE).use { raw ->
+                fun recreateWithout(table: String, removed: Set<String>) {
+                    val columns = mutableListOf<String>()
+                    val definitions = mutableListOf<String>()
+                    raw.rawQuery("PRAGMA table_info(`$table`)", null).use { cursor ->
+                        while (cursor.moveToNext()) {
+                            val nameColumn = cursor.getString(1)
+                            if (nameColumn in removed) continue
+                            columns += "`$nameColumn`"
+                            val type = cursor.getString(2)
+                            val required = if (cursor.getInt(3) == 1) " NOT NULL" else ""
+                            val default = if (cursor.isNull(4)) "" else " DEFAULT ${cursor.getString(4)}"
+                            definitions += "`$nameColumn` $type$required$default"
+                        }
+                    }
+                    val oldTable = "${table}_v6"
+                    raw.execSQL("CREATE TABLE `$oldTable` (${definitions.joinToString()}, PRIMARY KEY(`id`))")
+                    val fields = columns.joinToString()
+                    raw.execSQL("INSERT INTO `$oldTable` ($fields) SELECT $fields FROM `$table`")
+                    raw.execSQL("DROP TABLE `$table`")
+                    raw.execSQL("ALTER TABLE `$oldTable` RENAME TO `$table`")
+                }
+                raw.beginTransaction()
+                try {
+                    recreateWithout("sms_jobs", setOf("idempotencyScope", "payloadFingerprint"))
+                    raw.execSQL("CREATE UNIQUE INDEX index_sms_jobs_idempotencyKey ON sms_jobs(idempotencyKey)")
+                    raw.execSQL("CREATE INDEX index_sms_jobs_status ON sms_jobs(status)")
+                    raw.execSQL("CREATE INDEX index_sms_jobs_acceptedAt ON sms_jobs(acceptedAt)")
+                    recreateWithout("otp_records", setOf("projectId", "organizationId"))
+                    raw.execSQL("CREATE INDEX index_otp_records_recipientPhone ON otp_records(recipientPhone)")
+                    raw.execSQL("CREATE INDEX index_otp_records_recipientEmail ON otp_records(recipientEmail)")
+                    raw.execSQL("CREATE INDEX index_otp_records_createdAt ON otp_records(createdAt)")
+                    raw.execSQL("DROP TABLE sms_segments")
+                    raw.version = 6
+                    raw.setTransactionSuccessful()
+                } finally {
+                    raw.endTransaction()
+                }
+            }
+            val upgraded = Room.databaseBuilder(context, AloGatewayDatabase::class.java, name)
+                .addMigrations(AloGatewayDatabase.MIGRATION_6_7, AloGatewayDatabase.MIGRATION_7_8).build()
+            try {
+                val oldJob = upgraded.smsJobDao().getById("legacy-job")!!
+                assertEquals("LEGACY:legacy-job", oldJob.idempotencyScope)
+                assertTrue(upgraded.smsJobDao().insertIfAbsent(job("new-project-job", "org:new-project")) != -1L)
+                val oldOtp = upgraded.otpRecordDao().findScopedActive("+8801711000001", "COMPANY_A", "", "")
+                assertEquals("legacy-otp", oldOtp?.id)
+                assertNull(upgraded.otpRecordDao().findScopedActive("+8801711000001", "COMPANY_A", "old-project", "old-org"))
+                upgraded.smsSegmentDao().insert(listOf(SmsSegmentEntity("legacy-job", 0, 1, null, 44L)))
+                assertEquals(1, upgraded.smsSegmentDao().getForJob("legacy-job").size)
+            } finally {
+                upgraded.close()
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+    }
+
     @Test fun `concurrent idempotency insert and dispatch claim are atomic and scoped`() = runTest {
         val dao = db.smsJobDao()
         val inserted = (1..12).map { i -> async(Dispatchers.IO) { dao.insertIfAbsent(job("job-$i")) } }.awaitAll()

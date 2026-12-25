@@ -324,7 +324,7 @@ abstract class AloGatewayDatabase : RoomDatabase() {
             }
         }
 
-        private val MIGRATION_6_7 = object : Migration(6, 7) {
+        internal val MIGRATION_6_7 = object : Migration(6, 7) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE sms_jobs ADD COLUMN idempotencyScope TEXT NOT NULL DEFAULT 'LEGACY'")
                 db.execSQL("ALTER TABLE sms_jobs ADD COLUMN payloadFingerprint TEXT NOT NULL DEFAULT ''")
