@@ -30,10 +30,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p /tmp/gitleaks-bin
-          curl -sSfL -o /tmp/gitleaks.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_linux_x64.tar.gz
+          curl -sSfL -o /tmp/gitleaks_8.24.3_linux_x64.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_linux_x64.tar.gz
           curl -sSfL -o /tmp/gitleaks_checksums.txt https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_checksums.txt
-          grep 'gitleaks_8.24.3_linux_x64.tar.gz' /tmp/gitleaks_checksums.txt | sha256sum -c -
-          tar -xzf /tmp/gitleaks.tar.gz -C /tmp/gitleaks-bin gitleaks
+          (cd /tmp && grep 'gitleaks_8.24.3_linux_x64.tar.gz' gitleaks_checksums.txt | sha256sum -c -)
+          tar -xzf /tmp/gitleaks_8.24.3_linux_x64.tar.gz -C /tmp/gitleaks-bin gitleaks
       - name: Scan new changes for secrets
         run: |
           set -uo pipefail

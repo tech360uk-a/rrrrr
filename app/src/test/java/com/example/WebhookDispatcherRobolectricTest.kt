@@ -54,7 +54,10 @@ class WebhookDispatcherRobolectricTest {
             .addSubjectAlternativeName("localhost")
             .build()
         server = MockWebServer()
-        server.useHttps(held.sslSocketFactory(), false)
+        val serverCertificates = HandshakeCertificates.Builder()
+            .heldCertificate(held)
+            .build()
+        server.useHttps(serverCertificates.sslSocketFactory(), false)
         server.start()
 
         val trust = HandshakeCertificates.Builder()
