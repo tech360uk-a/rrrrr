@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.BatteryStd
 import androidx.compose.material.icons.filled.CloudSync
@@ -73,6 +75,8 @@ fun OverviewScreen(
     onEnrollDevice: (token: String, url: String, name: String) -> Unit,
     onDismissRevealedNodeSecret: () -> Unit,
     onOpenEnrollment: () -> Unit = {},
+    onOpenDispatchConsole: () -> Unit = {},
+    onOpenDeliveryReports: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val telemetry = state.telemetry
@@ -376,6 +380,33 @@ fun OverviewScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = onOpenDispatchConsole,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("overview_open_dispatch_console_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("SMS Console")
+                        }
+                        OutlinedButton(
+                            onClick = onOpenDeliveryReports,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("overview_open_reports_button")
+                        ) {
+                            Icon(Icons.Default.Assessment, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Reports")
+                        }
+                    }
                 }
             }
         }

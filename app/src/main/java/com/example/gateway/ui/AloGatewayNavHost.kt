@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Api
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Dashboard
@@ -60,6 +61,7 @@ import com.example.gateway.service.SmsGatewayService
 import com.example.gateway.sms.PermissionManager
 import com.example.gateway.ui.components.StatusPill
 import com.example.gateway.ui.screens.ApiHubScreen
+import com.example.gateway.ui.screens.DispatchConsoleScreen
 import com.example.gateway.ui.screens.EnrollmentScreen
 import com.example.gateway.ui.screens.OverviewScreen
 import com.example.gateway.ui.screens.QueueScreen
@@ -75,6 +77,7 @@ const val ROUTE_SIMS = "sims"
 const val ROUTE_API_HUB = "api_hub"
 const val ROUTE_SECURITY = "security"
 const val ROUTE_ENROLLMENT = "enrollment"
+const val ROUTE_DISPATCH_CONSOLE = "dispatch_console"
 
 private data class NavDestination(
     val route: String,
@@ -92,7 +95,10 @@ private val BOTTOM_DESTINATIONS = listOf(
 )
 
 private val RAIL_DESTINATIONS = BOTTOM_DESTINATIONS +
-    NavDestination(ROUTE_SECURITY, R.string.nav_settings, Icons.Default.Security, "nav_security")
+    listOf(
+        NavDestination(ROUTE_DISPATCH_CONSOLE, R.string.nav_dispatch_console, Icons.AutoMirrored.Filled.Send, "nav_dispatch_console"),
+        NavDestination(ROUTE_SECURITY, R.string.nav_settings, Icons.Default.Security, "nav_security")
+    )
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -267,7 +273,9 @@ fun AloGatewayRoot(
                                 onRegisterNode = viewModel::registerGatewayNode,
                                 onEnrollDevice = viewModel::enrollDevice,
                                 onDismissRevealedNodeSecret = viewModel::clearRevealedNodeCredentials,
-                                onOpenEnrollment = { navigateTo(ROUTE_ENROLLMENT) }
+                                onOpenEnrollment = { navigateTo(ROUTE_ENROLLMENT) },
+                                onOpenDispatchConsole = { navigateTo(ROUTE_DISPATCH_CONSOLE) },
+                                onOpenDeliveryReports = { navigateTo(ROUTE_QUEUE) }
                             )
                         }
                         composable(ROUTE_CALLS) {
@@ -280,7 +288,10 @@ fun AloGatewayRoot(
                             QueueScreen(
                                 state = state,
                                 onSendTestSms = viewModel::sendLocalTestSms,
-                                onQueueDbTask = viewModel::enqueuePendingSmsTask
+                                onQueueDbTask = viewModel::enqueuePendingSmsTask,
+                                onRetryJob = viewModel::retrySmsJob,
+                                onRetryAllFailed = viewModel::retryAllFailedJobs,
+                                onOpenDispatchConsole = { navigateTo(ROUTE_DISPATCH_CONSOLE) }
                             )
                         }
                         composable(ROUTE_SIMS) {
@@ -358,6 +369,25 @@ fun AloGatewayRoot(
                                 onRegisterNode = viewModel::registerGatewayNode,
                                 onToggleRevealNodeCredentials = viewModel::toggleRevealNodeCredentials,
                                 onClearPendingPayload = viewModel::clearPendingProvisioningPayload
+                            )
+                        }
+                        composable(ROUTE_DISPATCH_CONSOLE) {
+                            DispatchConsoleScreen(
+                                state = state,
+                                onBack = {
+                                    if (!navController.popBackStack()) {
+                                        navigateTo(ROUTE_OVERVIEW)
+                                    }
+                                },
+                                onDispatchBatch = viewModel::dispatchBatchSms,
+                                onProcessQueueNow = viewModel::pollJobsNow,
+                                onDispatchQueuedJobNow = viewModel::dispatchQueuedJobNow,
+                                onPrioritizeJob = viewModel::prioritizeQueuedJob,
+                                onCancelQueuedJob = viewModel::cancelQueuedJob,
+                                onRetryJob = viewModel::retrySmsJob,
+                                onRetryAllFailed = viewModel::retryAllFailedJobs,
+                                onClearPendingQueue = viewModel::clearPendingBatchQueue,
+                                onOpenDeliveryReports = { navigateTo(ROUTE_QUEUE) }
                             )
                         }
                     }

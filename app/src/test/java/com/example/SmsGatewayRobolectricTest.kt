@@ -35,7 +35,9 @@ import com.example.gateway.telemetry.DeviceTelemetrySnapshot
 import com.example.gateway.telemetry.LiveSimInfo
 import com.example.gateway.telemetry.SimInfoManager
 import com.example.gateway.ui.GatewayUiState
+import com.example.gateway.ui.screens.DispatchConsoleScreen
 import com.example.gateway.ui.screens.EnrollmentScreen
+import com.example.gateway.ui.screens.QueueScreen
 import com.example.gateway.ui.screens.SimsScreen
 import com.example.ui.theme.AloGatewayTheme
 import kotlinx.coroutines.flow.first
@@ -363,5 +365,185 @@ class SmsGatewayRobolectricTest {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse("alo://enroll?cluster=https://alolabs.net&token=alo_enroll_12345678"))
         val resolved = app.packageManager.queryIntentActivities(intent, 0)
         assertTrue(resolved.any { it.activityInfo.packageName == app.packageName })
+    }
+
+    @Test
+    fun `delivery reports tab shows sent, delivered, failed statuses, timestamps, and retry triggers`() {
+        var retriedId: String? = null
+        var retryAllTriggered = false
+        val uiState = GatewayUiState(
+            jobs = listOf(
+                SmsJobEntity(
+                    id = "rep-deliv-1",
+                    remoteJobId = null,
+                    idempotencyKey = "k-deliv-1",
+                    recipient = "+8801711000101",
+                    body = "Your ALO OTP is 839201",
+                    simSubscriptionId = 2,
+                    simSlotIndex = 0,
+                    segmentCount = 1,
+                    isUnicode = false,
+                    status = SmsJobStatus.DELIVERED.name,
+                    acceptedAt = 1_700_000_000_000L,
+                    sentAt = 1_700_000_002_000L,
+                    deliveredAt = 1_700_000_005_000L
+                ),
+                SmsJobEntity(
+                    id = "rep-sent-2",
+                    remoteJobId = null,
+                    idempotencyKey = "k-sent-2",
+                    recipient = "+8801811000202",
+                    body = "Admission counselor waiting",
+                    simSubscriptionId = 2,
+                    simSlotIndex = 0,
+                    segmentCount = 1,
+                    isUnicode = false,
+                    status = SmsJobStatus.SENT.name,
+                    acceptedAt = 1_700_000_010_000L,
+                    sentAt = 1_700_000_012_000L
+                ),
+                SmsJobEntity(
+                    id = "rep-fail-3",
+                    remoteJobId = null,
+                    idempotencyKey = "k-fail-3",
+                    recipient = "+8801911000303",
+                    body = "Callback confirmation",
+                    simSubscriptionId = 3,
+                    simSlotIndex = 1,
+                    segmentCount = 1,
+                    isUnicode = false,
+                    status = SmsJobStatus.FAILED.name,
+                    errorCode = "NO_SERVICE",
+                    errorMessage = "SIM has no signal",
+                    acceptedAt = 1_700_000_020_000L
+                )
+            )
+        )
+
+        composeRule.setContent {
+            AloGatewayTheme {
+                QueueScreen(
+                    state = uiState,
+                    onSendTestSms = { _, _, _ -> },
+                    onQueueDbTask = { _, _, _ -> },
+                    onRetryJob = { retriedId = it },
+                    onRetryAllFailed = { retryAllTriggered = true },
+                    onOpenDispatchConsole = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("delivery_reports_summary_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("queue_and_reports_list")
+            .performScrollToNode(hasTestTag("retry_all_failed_button"))
+        composeRule.onNodeWithTag("retry_all_failed_button").performClick()
+        composeRule.waitForIdle()
+        assertTrue(retryAllTriggered)
+
+        composeRule.onNodeWithTag("queue_and_reports_list")
+            .performScrollToNode(hasTestTag("report_filter_failed"))
+        composeRule.onNodeWithTag("report_filter_failed").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("queue_and_reports_list")
+            .performScrollToNode(hasTestTag("retry_report_button_rep-fail-3"))
+        composeRule.onNodeWithTag("retry_report_button_rep-fail-3")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals("rep-fail-3", retriedId)
+    }
+
+    @Test
+    fun `dispatch console captures recipients, message body, SIM slot, and batch queue controls`() {
+        var batchCall: Triple<String, String, Int?>? = null
+        var cancelledId: String? = null
+        val uiState = GatewayUiState(
+            simConfigs = listOf(
+                SimConfigEntity(
+                    subscriptionId = 7,
+                    slotIndex = 0,
+                    displayName = "SIM 1",
+                    carrierName = "Grameenphone",
+                    countryIso = "BD",
+                    mccMnc = "47001",
+                    isEnabled = true
+                )
+            ),
+            jobs = listOf(
+                SmsJobEntity(
+                    id = "queued-batch-1",
+                    remoteJobId = null,
+                    idempotencyKey = "qb1",
+                    recipient = "+8801711000404",
+                    body = "Queued batch SMS",
+                    simSubscriptionId = 7,
+                    simSlotIndex = 0,
+                    segmentCount = 1,
+                    isUnicode = false,
+                    status = SmsJobStatus.QUEUED.name
+                )
+            )
+        )
+
+        composeRule.setContent {
+            AloGatewayTheme {
+                DispatchConsoleScreen(
+                    state = uiState,
+                    onBack = {},
+                    onDispatchBatch = { rec, body, simSubId, _, _ ->
+                        batchCall = Triple(rec, body, simSubId)
+                    },
+                    onProcessQueueNow = {},
+                    onDispatchQueuedJobNow = {},
+                    onPrioritizeJob = {},
+                    onCancelQueuedJob = { cancelledId = it },
+                    onRetryJob = {},
+                    onRetryAllFailed = {},
+                    onClearPendingQueue = {},
+                    onOpenDeliveryReports = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("dispatch_console_screen")
+            .performScrollToNode(hasTestTag("console_recipient_input"))
+        composeRule.onNodeWithTag("console_recipient_input")
+            .performTextInput("+8801711000101, +8801811000202")
+        composeRule.onNodeWithTag("dispatch_console_screen")
+            .performScrollToNode(hasTestTag("console_message_body_input"))
+        composeRule.onNodeWithTag("console_message_body_input")
+            .performTextInput("ALO Portal OTP 909100")
+
+        composeRule.onNodeWithTag("dispatch_console_screen")
+            .performScrollToNode(hasTestTag("sim_slot_7"))
+        composeRule.onNodeWithTag("sim_slot_7")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("dispatch_console_screen")
+            .performScrollToNode(hasTestTag("console_queue_batch_button"))
+        composeRule.onNodeWithTag("console_queue_batch_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals("+8801711000101, +8801811000202", batchCall?.first)
+        assertEquals("ALO Portal OTP 909100", batchCall?.second)
+        assertEquals(7, batchCall?.third)
+
+        composeRule.onNodeWithTag("dispatch_console_screen")
+            .performScrollToNode(hasTestTag("cancel_queued_job_queued-batch-1"))
+        composeRule.onNodeWithTag("cancel_queued_job_queued-batch-1")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals("queued-batch-1", cancelledId)
     }
 }

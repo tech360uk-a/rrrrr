@@ -69,6 +69,24 @@ interface SmsJobDao {
         syncedToServer: Boolean = false
     )
 
+    @Query("SELECT * FROM sms_jobs WHERE status IN ('FAILED', 'UNKNOWN') ORDER BY acceptedAt DESC")
+    suspend fun getAllFailedOrUnknownJobs(): List<SmsJobEntity>
+
+    @Query(
+        "UPDATE sms_jobs SET status = 'QUEUED', errorCode = NULL, errorMessage = NULL, " +
+            "nextRetryAt = NULL, maxRetries = :newMaxRetries, syncedToServer = 0 WHERE id = :id"
+    )
+    suspend fun requeueJobForManualRetry(id: String, newMaxRetries: Int)
+
+    @Query("UPDATE sms_jobs SET priority = :priority WHERE id = :id")
+    suspend fun updatePriority(id: String, priority: Int)
+
+    @Query("DELETE FROM sms_jobs WHERE id = :id")
+    suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM sms_jobs WHERE status IN ('QUEUED', 'ACCEPTED', 'RATE_LIMITED')")
+    suspend fun clearPendingQueuedJobs(): Int
+
     @Query("UPDATE sms_jobs SET syncedToServer = :synced WHERE id = :id")
     suspend fun markSynced(id: String, synced: Boolean)
 

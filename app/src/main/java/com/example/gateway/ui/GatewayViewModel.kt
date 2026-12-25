@@ -357,6 +357,93 @@ class GatewayViewModel(
         }
     }
 
+    fun dispatchBatchSms(
+        recipientsRaw: String,
+        body: String,
+        simSubscriptionId: Int?,
+        priority: Int = 5,
+        dispatchImmediately: Boolean = true
+    ) {
+        viewModelScope.launch {
+            busyFlow.value = true
+            when (
+                val res = repository.enqueueBatchSmsTasks(
+                    recipientsRaw = recipientsRaw,
+                    body = body,
+                    simSubscriptionId = simSubscriptionId,
+                    priority = priority,
+                    dispatchImmediately = dispatchImmediately
+                )
+            ) {
+                is OperationOutcome.Success -> setBanner(res.message, false)
+                is OperationOutcome.Failure -> setBanner(res.message, true)
+            }
+            busyFlow.value = false
+        }
+    }
+
+    fun retrySmsJob(jobOrLogId: String) {
+        viewModelScope.launch {
+            busyFlow.value = true
+            when (val res = repository.retrySmsJob(jobOrLogId)) {
+                is OperationOutcome.Success -> setBanner(res.message, false)
+                is OperationOutcome.Failure -> setBanner(res.message, true)
+            }
+            busyFlow.value = false
+        }
+    }
+
+    fun retryAllFailedJobs() {
+        viewModelScope.launch {
+            busyFlow.value = true
+            when (val res = repository.retryAllFailedJobs()) {
+                is OperationOutcome.Success -> setBanner(res.message, false)
+                is OperationOutcome.Failure -> setBanner(res.message, true)
+            }
+            busyFlow.value = false
+        }
+    }
+
+    fun dispatchQueuedJobNow(jobId: String) {
+        viewModelScope.launch {
+            busyFlow.value = true
+            when (val res = repository.dispatchQueuedJobNow(jobId)) {
+                is OperationOutcome.Success -> setBanner(res.message, false)
+                is OperationOutcome.Failure -> setBanner(res.message, true)
+            }
+            busyFlow.value = false
+        }
+    }
+
+    fun prioritizeQueuedJob(jobId: String) {
+        viewModelScope.launch {
+            when (val res = repository.prioritizeQueuedJob(jobId)) {
+                is OperationOutcome.Success -> setBanner(res.message, false)
+                is OperationOutcome.Failure -> setBanner(res.message, true)
+            }
+        }
+    }
+
+    fun cancelQueuedJob(jobId: String) {
+        viewModelScope.launch {
+            when (val res = repository.cancelQueuedJob(jobId)) {
+                is OperationOutcome.Success -> setBanner(res.message, false)
+                is OperationOutcome.Failure -> setBanner(res.message, true)
+            }
+        }
+    }
+
+    fun clearPendingBatchQueue() {
+        viewModelScope.launch {
+            busyFlow.value = true
+            when (val res = repository.clearPendingBatchQueue()) {
+                is OperationOutcome.Success -> setBanner(res.message, false)
+                is OperationOutcome.Failure -> setBanner(res.message, true)
+            }
+            busyFlow.value = false
+        }
+    }
+
     fun toggleSimEnabled(subId: Int, enabled: Boolean) {
         viewModelScope.launch {
             repository.setSimEnabled(subId, enabled)

@@ -9,9 +9,43 @@ data class SmsSegmentInfo(
     val remainingInCurrentSegment: Int
 )
 
+data class BatchRecipientParseResult(
+    val validRecipients: List<String>,
+    val invalidTokens: List<String>,
+    val duplicateCount: Int
+)
+
 object SmsSegmentCalculator {
 
     private val E164_REGEX = Regex("^\\+?[1-9]\\d{6,14}$")
+
+    fun parseRecipientBatch(rawInput: String): BatchRecipientParseResult {
+        val tokens = rawInput.split('\n', ',', ';')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        val seen = linkedSetOf<String>()
+        val valid = mutableListOf<String>()
+        val invalid = mutableListOf<String>()
+        var duplicates = 0
+
+        for (token in tokens) {
+            val normalized = normalizePhoneNumber(token)
+            if (E164_REGEX.matches(normalized)) {
+                if (seen.add(normalized)) {
+                    valid.add(normalized)
+                } else {
+                    duplicates++
+                }
+            } else {
+                invalid.add(token)
+            }
+        }
+        return BatchRecipientParseResult(
+            validRecipients = valid,
+            invalidTokens = invalid,
+            duplicateCount = duplicates
+        )
+    }
 
     fun analyze(text: String): SmsSegmentInfo {
         if (text.isEmpty()) {

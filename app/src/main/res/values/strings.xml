@@ -5,9 +5,10 @@
     <!-- Navigation -->
     <string name="nav_overview">Overview</string>
     <string name="nav_calls">Calls</string>
-    <string name="nav_queue">Queue</string>
+    <string name="nav_queue">Reports</string>
     <string name="nav_sims">SIMs</string>
     <string name="nav_console">Projects</string>
+    <string name="nav_dispatch_console">Dispatch</string>
     <string name="nav_settings">Security</string>
 
     <!-- Gateway Controls -->
