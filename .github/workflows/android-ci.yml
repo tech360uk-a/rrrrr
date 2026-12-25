@@ -27,7 +27,18 @@ jobs:
         run: chmod +x gradlew
 
       - name: Run unit and Robolectric tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
+        run: |
+          set +e
+          ./gradlew :app:testDebugUnitTest --no-daemon 2>&1 | tee android-test.log
+          result=${PIPESTATUS[0]}
+          set -e
+          if [ "$result" -ne 0 ]; then
+            printf '### Android test failure (last 120 lines)\n```\n' >> "$GITHUB_STEP_SUMMARY"
+            tail -n 120 android-test.log >> "$GITHUB_STEP_SUMMARY"
+            printf '\n```\n' >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=Android test failure::$(tail -n 35 android-test.log | tr '\n' ' ' | cut -c 1-3800)"
+          fi
+          exit "$result"
 
       - name: Assemble debug APK
         run: ./gradlew :app:assembleDebug --no-daemon
