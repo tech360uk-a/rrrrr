@@ -12,9 +12,11 @@ fi
 echo "1/3 Creating pre-update backup..."
 bash "${SCRIPT_DIR}/backup.sh"
 
-echo "2/3 Pulling updated container images..."
-docker compose -f "${SCRIPT_DIR}/docker-compose.yml" --env-file "${ENV_FILE}" pull
-docker compose -f "${SCRIPT_DIR}/docker-compose.yml" --env-file "${ENV_FILE}" up -d --remove-orphans
+echo "2/3 Re-rendering and validating Nginx, pulling updated images..."
+bash "${SCRIPT_DIR}/deploy.sh" || {
+  echo "ERROR: Update failed; restoring the pre-update configuration" >&2
+  bash "${SCRIPT_DIR}/rollback.sh"
+  exit 1
+}
 
-echo "3/3 Verifying post-update health..."
-bash "${SCRIPT_DIR}/health-check.sh"
+echo "3/3 Update complete."

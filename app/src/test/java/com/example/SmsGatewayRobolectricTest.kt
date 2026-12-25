@@ -108,7 +108,7 @@ class SmsGatewayRobolectricTest {
         )
 
         assertEquals(1, logDao.observePendingDeliveryCount().first())
-        assertEquals(1, jobDao.getPendingDispatchJobs().size)
+        assertEquals(1, jobDao.getPendingDispatchJobs(System.currentTimeMillis()).size)
 
         logDao.updateDeliveryStatus(job.id, "DELIVERED", errorReason = null, updatedAt = 1765200000000L)
         jobDao.updateLifecycleStatus(

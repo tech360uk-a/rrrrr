@@ -19,6 +19,8 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.security.SecureRandom
+import java.security.MessageDigest
+import java.nio.charset.StandardCharsets
 import java.util.UUID
 
 data class ZeroCostOtpDispatchResult(
@@ -28,8 +30,7 @@ data class ZeroCostOtpDispatchResult(
     val senderAddress: String,
     val deliveryNote: String,
     val fallbackTrail: List<String>,
-    val expiresAt: Long,
-    val debugPreviewCode: String // Displayed strictly in private operator test UI; never returned in production external responses unless internal test
+    val expiresAt: Long
 )
 
 data class OtpVerifyResult(
@@ -175,7 +176,9 @@ class ZeroCostOtpRouter(
         recipientEmail: String,
         preferWhatsApp: Boolean = true,
         otpLength: Int = 6,
-        customBrandName: String = ""
+        customBrandName: String = "",
+        projectId: String = "",
+        organizationId: String = ""
     ): Result<ZeroCostOtpDispatchResult> {
         val cleanCompany = companyCode.trim().uppercase().ifBlank { "ALO_EDUCATION" }
         val normPhone = if (SmsSegmentCalculator.isValidPhoneNumber(recipientPhone)) {
@@ -217,7 +220,7 @@ class ZeroCostOtpRouter(
                         database.senderChannelDao().markUsed(wa.id, now)
                         val note = bridgeAttempt.getOrThrow()
                         persistOtpRecord(
-                            challengeId, cleanCompany, normPhone, normEmail, codeHash,
+                            challengeId, cleanCompany, normPhone, normEmail, codeHash, projectId, organizationId,
                             TYPE_WHATSAPP, wa.id, wa.addressOrPhone, note, expiresAt
                         )
                         return Result.success(
@@ -228,8 +231,7 @@ class ZeroCostOtpRouter(
                                 senderAddress = wa.addressOrPhone,
                                 deliveryNote = note,
                                 fallbackTrail = trail + "WhatsApp delivered via ${wa.addressOrPhone} ($0 fee)",
-                                expiresAt = expiresAt,
-                                debugPreviewCode = otpCode
+                                expiresAt = expiresAt
                             )
                         )
                     } else {
@@ -275,7 +277,7 @@ class ZeroCostOtpRouter(
                     val senderLabel = simChannel?.addressOrPhone ?: "Android Device SIM"
                     val note = "Dispatched via Android SIM ($senderLabel, job=${job.id})"
                     persistOtpRecord(
-                        challengeId, cleanCompany, normPhone, normEmail, codeHash,
+                        challengeId, cleanCompany, normPhone, normEmail, codeHash, projectId, organizationId,
                         TYPE_ANDROID_SIM, simChannel?.id, senderLabel, note, expiresAt
                     )
                     return Result.success(
@@ -286,8 +288,7 @@ class ZeroCostOtpRouter(
                             senderAddress = senderLabel,
                             deliveryNote = note,
                             fallbackTrail = trail + "Android SIM submitted ($senderLabel, $0 gateway fee)",
-                            expiresAt = expiresAt,
-                            debugPreviewCode = otpCode
+                            expiresAt = expiresAt
                         )
                     )
                 } else {
@@ -322,7 +323,7 @@ class ZeroCostOtpRouter(
                         database.senderChannelDao().markUsed(smtp.id, now)
                         val note = smtpRes.getOrThrow()
                         persistOtpRecord(
-                            challengeId, cleanCompany, normPhone, normEmail, codeHash,
+                            challengeId, cleanCompany, normPhone, normEmail, codeHash, projectId, organizationId,
                             TYPE_GMAIL_SMTP, smtp.id, smtp.addressOrPhone, note, expiresAt
                         )
                         return Result.success(
@@ -333,8 +334,7 @@ class ZeroCostOtpRouter(
                                 senderAddress = smtp.addressOrPhone,
                                 deliveryNote = note,
                                 fallbackTrail = trail + "Email delivered via ${smtp.addressOrPhone} ($0 fee)",
-                                expiresAt = expiresAt,
-                                debugPreviewCode = otpCode
+                                expiresAt = expiresAt
                             )
                         )
                     } else {
@@ -360,7 +360,10 @@ class ZeroCostOtpRouter(
         return Result.failure(IllegalStateException(summary))
     }
 
-    suspend fun verifyOtp(recipient: String, code: String): OtpVerifyResult {
+    suspend fun verifyOtp(
+        recipient: String, code: String, companyCode: String = "ALO_EDUCATION",
+        projectId: String = "", organizationId: String = ""
+    ): OtpVerifyResult {
         val trimmed = recipient.trim()
         val normalizedRecipient = if (SmsSegmentCalculator.isValidPhoneNumber(trimmed)) {
             SmsSegmentCalculator.normalizePhoneNumber(trimmed)
@@ -372,22 +375,30 @@ class ZeroCostOtpRouter(
             return OtpVerifyResult(false, null, null, "Recipient and OTP code are required.")
         }
 
-        val record = database.otpRecordDao().findLatestActiveForRecipient(normalizedRecipient)
+        val record = database.otpRecordDao().findScopedActive(normalizedRecipient, companyCode.trim().uppercase(), projectId, organizationId)
             ?: return OtpVerifyResult(false, null, null, "No active OTP challenge found for $normalizedRecipient.")
 
         val now = System.currentTimeMillis()
         if (now > record.expiresAt) {
-            database.otpRecordDao().updateVerification(record.id, "EXPIRED", record.attempts, null)
+            database.otpRecordDao().updateVerificationIfActive(record.id, record.attempts,
+                "EXPIRED", record.attempts, null)
+            database.auditLogDao().insert(AuditLogEntity(category = "ZERO_COST_OTP",
+                severity = AuditSeverity.WARN.name, title = "OTP expired", detail = "Challenge ${record.id}"))
             return OtpVerifyResult(false, record.id, record.companyCode, "OTP expired. Request a new free OTP.")
         }
         if (record.attempts >= record.maxAttempts) {
-            database.otpRecordDao().updateVerification(record.id, "FAILED", record.attempts, null)
+            database.otpRecordDao().updateVerificationIfActive(record.id, record.attempts,
+                "FAILED", record.attempts, null)
             return OtpVerifyResult(false, record.id, record.companyCode, "Maximum verification attempts exceeded.")
         }
 
         val expectedHash = crypto.sha256Prefix("${record.id}:$cleanCode", 64)
-        return if (expectedHash == record.codeHash) {
-            database.otpRecordDao().updateVerification(record.id, "VERIFIED", record.attempts + 1, now)
+        return if (MessageDigest.isEqual(expectedHash.toByteArray(StandardCharsets.UTF_8),
+                record.codeHash.toByteArray(StandardCharsets.UTF_8))) {
+            if (database.otpRecordDao().updateVerificationIfActive(record.id, record.attempts,
+                    "VERIFIED", record.attempts + 1, now) != 1) {
+                return OtpVerifyResult(false, null, null, "Challenge already consumed.")
+            }
             database.auditLogDao().insert(
                 AuditLogEntity(
                     category = "ZERO_COST_OTP",
@@ -400,7 +411,13 @@ class ZeroCostOtpRouter(
         } else {
             val nextAttempts = record.attempts + 1
             val nextStatus = if (nextAttempts >= record.maxAttempts) "FAILED" else "DISPATCHED"
-            database.otpRecordDao().updateVerification(record.id, nextStatus, nextAttempts, null)
+            if (database.otpRecordDao().updateVerificationIfActive(record.id, record.attempts,
+                    nextStatus, nextAttempts, null) != 1) {
+                return OtpVerifyResult(false, null, null, "Challenge already consumed.")
+            }
+            database.auditLogDao().insert(AuditLogEntity(category = "ZERO_COST_OTP",
+                severity = AuditSeverity.WARN.name, title = "OTP verification failed",
+                detail = "Challenge ${record.id}: $nextAttempts attempts"))
             OtpVerifyResult(false, record.id, record.companyCode, "Incorrect OTP code (${record.maxAttempts - nextAttempts} attempts left).")
         }
     }
@@ -448,6 +465,8 @@ class ZeroCostOtpRouter(
         recipientPhone: String,
         recipientEmail: String,
         codeHash: String,
+        projectId: String,
+        organizationId: String,
         channelUsed: String,
         senderChannelId: String?,
         senderAddress: String,
@@ -458,6 +477,8 @@ class ZeroCostOtpRouter(
             OtpRecordEntity(
                 id = challengeId,
                 companyCode = companyCode,
+                projectId = projectId,
+                organizationId = organizationId,
                 recipientPhone = recipientPhone,
                 recipientEmail = recipientEmail,
                 codeHash = codeHash,

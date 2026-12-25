@@ -36,6 +36,8 @@ class WebhookDispatcher(
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()

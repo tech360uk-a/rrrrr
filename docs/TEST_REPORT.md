@@ -1,3 +1,5 @@
+> Historical report for the pre-remediation revision (2026-12-09). It does NOT verify the current Room v8/security changes. On this branch, `./gradlew :app:testDebugUnitTest` cannot start: no Java installation or JAVA_HOME is available. No Android SDK or device is available. The new tests have been added but not executed. See CRITICAL_SECURITY_REMEDIATION_REPORT.md.
+
 # Verification & Test Report
 
 **Build Timestamp**: 2026-12-09T04:21Z  

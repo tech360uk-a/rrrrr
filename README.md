@@ -12,19 +12,19 @@
   - `SimInfoManager`: Inspects active physical & eSIM slots, slot indices, operator names, MCC/MNC codes, roaming status, cellular radio type (`5G NR` / `4G LTE` / `3G` / `2G`), SIM state, signal bar level, and dBm quality classification (`EXCELLENT` .. `NO_SIGNAL`).
   - `DeviceTelemetryCollector`: Combines `SimInfoManager` with battery and network capabilities to update local `sim_configs` and construct remote telemetry DTOs.
   - `PermissionManager` (`SmsPermissionChecker`): Enforces `SEND_SMS`, `RECEIVE_SMS`, `READ_PHONE_STATE`, and Android 13+ `POST_NOTIFICATIONS` checks prior to radio operations.
-- **Offline Storage (`AloGatewayDatabase`, Room v6)**
+- **Offline Storage (`AloGatewayDatabase`, Room v8)**
   - Stores `sms_jobs`, `sms_logs`, `inbound_sms`, `sim_configs`, `audit_logs`, `webhook_endpoints`, `webhook_deliveries`, `sender_channels`, `otp_records`, `ai_gateways`, `alore_blueprints`, `bound_projects`, `call_records`, `call_callbacks`, and `call_timeline_events`.
 - **Zero-Cost Multi-Company OTP Router & Embedded Control Center**
   - `ZeroCostOtpRouter` + `FreeSmtpClient` + `EmailSyntaxVerifier`: Routes verification OTPs privately across company-scoped WhatsApp bridge URLs, Android SIM slots, or direct STARTTLS Gmail/SMTP without commercial SMS/OTP fees.
-  - `LocalHttpGatewayServer` + `ControlCenterHttpHandler` + `AloReEngine` + `FreeAiGatewayClient`: Runs a local LAN HTTP server (`127.0.0.1` / private LAN) exposing `/v1/*` APIs and embedded web Control Center authenticated with `x-api-key` + HMAC-SHA256 signatures.
+  - `LocalHttpGatewayServer` + `ControlCenterHttpHandler` + `AloReEngine` + `FreeAiGatewayClient`: Runs a loopback-only HTTP server (`127.0.0.1`) exposing `/v1/*` APIs authenticated with `x-api-key` or Bearer credentials (no local HMAC or remote LAN binding). Remote access requires a trusted encrypted tunnel.
 - **ALO App-to-App Voice & Video Calling (`AloCallingEngine`, `AloWebRtcClient`, `AloSignalingSocketClient`)**
   - Branch-isolated student/counselor WebRTC calling, Dhaka Sunday–Thursday working-hours schedule, SLA escalation (`MANAGER_ESCALATED`, `CEO_ESCALATED`, `GLOBAL_ALARM`), and turn credential expiry checks.
 
 ## Verification & Known External Blockers
 
-- **Android Compilation & Unit/Robolectric Tests**: Verified locally via Gradle (`assembleDebug` + `testDebugUnitTest`). See [`docs/PRODUCTION_HANDOVER.md`](docs/PRODUCTION_HANDOVER.md) for exact command results.
+- **Android Compilation & Unit/Robolectric Tests**: Historical verification is recorded in [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md). The current remediation changes have not been built or tested in this environment (no JDK/Android SDK). Do not release without CI and device validation.
 - **External / Hardware Scope Not Executed in Build Sandbox**:
-  - No separate backend CRM web repository exists in this workspace (endpoints are consumed over HTTPS/WSS or hosted via local LAN reverse proxy).
+  - No separate backend CRM web repository exists in this workspace (endpoints are consumed over HTTPS/WSS or reachable through a trusted secure tunnel).
   - Real carrier SIM `SEND_SMS` / `DELIVERED` PDU transmission requires physical Android device + active SIM card.
   - GitHub push and Ubuntu SSH deployment require operator credentials and target host access (see [`deploy/ubuntu/`](deploy/ubuntu/) and [`.github/workflows/android-ci.yml`](.github/workflows/android-ci.yml)).
 
@@ -35,3 +35,7 @@ chmod +x gradlew
 ./gradlew :app:testDebugUnitTest
 ./gradlew :app:assembleDebug
 ```
+
+## Security release status
+
+This branch contains security remediation work, **not a verified production release**. See [`docs/CRITICAL_SECURITY_REMEDIATION_REPORT.md`](docs/CRITICAL_SECURITY_REMEDIATION_REPORT.md) and [`docs/SECURITY.md`](docs/SECURITY.md) before enabling messaging or remote access.

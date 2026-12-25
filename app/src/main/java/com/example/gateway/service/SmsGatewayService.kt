@@ -256,6 +256,16 @@ class SmsGatewayService : Service() {
                     lastHeartbeatAt = now
                 }
 
+                val radioCutoff = System.currentTimeMillis() - 30 * 60_000L
+                val deliveryCutoff = System.currentTimeMillis() - 24 * 60 * 60_000L
+                val staleIds = repo.database.smsJobDao().getStaleOutcomeJobIds(radioCutoff, deliveryCutoff)
+                if (staleIds.isNotEmpty()) {
+                    repo.database.smsJobDao().markStaleOutcomesUnknown(radioCutoff, deliveryCutoff)
+                    for (id in staleIds) {
+                        repo.syncJobStatusIfRemote(id)
+                        repo.emitJobWebhookEvent(id)
+                    }
+                }
                 val access = permissionChecker.verifyAccessBeforeSend()
                 if (access is SmsAccessCheckResult.Denied) {
                     if (!permissionWarningLogged) {
@@ -277,7 +287,10 @@ class SmsGatewayService : Service() {
                     updateNotification("ALO Gateway Online", statusSummary)
                 }
 
-                delay(config.pollingIntervalSeconds * 1000L)
+                val normalWait = config.pollingIntervalSeconds * 1000L
+                val nextDue = repo.database.smsJobDao().nextDeferredAt()
+                val dueWait = nextDue?.let { (it - System.currentTimeMillis()).coerceAtLeast(1000L) }
+                delay(minOf(normalWait, dueWait ?: normalWait))
             }
         }
     }

@@ -1,16 +1,14 @@
 openapi: 3.0.3
 info:
-  title: ALO Gateway Local LAN & CRM Communication API
+  title: ALO Gateway loopback-only local API
   version: 1.0.0
   description: >
-    Private REST contract exposed by LocalHttpGatewayServer (on-device LAN bridge)
-    and consumed from ALO Labs central CRM endpoints. All mutating gateway endpoints
-    enforce Keystore-backed credentials and HMAC-SHA256 signatures or x-api-key.
+    Android loopback-only API. Every JSON route requires x-api-key or Bearer credentials;
+    the local server does not validate HMAC signatures. For remote use, supply an
+    authenticated encrypted tunnel terminating at Android loopback and TLS on the public edge.
+    Project credentials can access only their own company/project resources.
 servers:
-  - url: http://{deviceIp}:8080
-    variables:
-      deviceIp:
-        default: 127.0.0.1
+  - url: http://127.0.0.1:8080
 components:
   securitySchemes:
     ApiKeyHeader:
@@ -20,11 +18,13 @@ components:
 paths:
   /health:
     get:
-      summary: Gateway node health & queue depth
+      summary: Authenticated health (project-scoped health omits device telemetry)
+      security:
+        - ApiKeyHeader: []
       responses:
         "200":
-          description: Node online telemetry snapshot
-  /v1/sms/send:
+          description: Master telemetry snapshot or project-scoped online status
+  /v1/messages/send:
     post:
       summary: Enqueue and dispatch SMS through Android SIM modem
       security:
@@ -35,22 +35,27 @@ paths:
           application/json:
             schema:
               type: object
-              required: [to, message]
+              required: [to, content]
               properties:
                 to: { type: string, example: "+8801711000000" }
-                message: { type: string, example: "Your ALO OTP is 482910" }
-                subscriptionId: { type: integer, nullable: true }
+                content: { type: string, example: "Your ALO OTP is 482910" }
+                simSubscriptionId: { type: integer, nullable: true }
+                requestId: { type: string, description: "Project-scoped idempotency key" }
       responses:
+        "202":
+          description: SMS job accepted
         "200":
-          description: SMS job queued/submitted
+          description: Identical idempotent replay
+        "409":
+          description: Idempotency key reused with a different payload
   /v1/otp/send:
     post:
       summary: Dispatch zero-cost private OTP across WhatsApp, Android SIM, or Gmail SMTP
       security:
         - ApiKeyHeader: []
       responses:
-        "200":
-          description: OTP challenge stored and routed
+        "202":
+          description: OTP challenge accepted (company/project scoped)
   /v1/otp/verify:
     post:
       summary: Verify SHA-256 OTP code with attempt limits & expiry
@@ -83,9 +88,3 @@ paths:
       responses:
         "200":
           description: Normalized LLM completion response
-  /api/communication/v1/calls:
-    post:
-      summary: Upstream CRM endpoint for authenticated ALO WebRTC call setup
-      responses:
-        "200":
-          description: Call session & ephemeral TURN ICE credentials

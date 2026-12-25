@@ -23,6 +23,8 @@ import com.example.gateway.calling.data.CallingRepository
 import com.example.gateway.calling.webrtc.AloAudioRouter
 import com.example.gateway.calling.webrtc.AloSignalingSocketClient
 import com.example.gateway.calling.webrtc.AloWebRtcClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 
 class AppContainer(context: Context) {
     val database: AloGatewayDatabase = AloGatewayDatabase.getInstance(context)
@@ -41,16 +43,17 @@ class AppContainer(context: Context) {
         auditLogDao = database.auditLogDao(),
         prefsStore = prefsStore,
         smsLogDao = database.smsLogDao(),
+        smsSegmentDao = database.smsSegmentDao(),
         permissionChecker = smsPermissionChecker
     )
     val zeroCostOtpRouter: ZeroCostOtpRouter = ZeroCostOtpRouter(
         database = database,
         crypto = crypto,
         smsDispatcher = smsDispatcher,
-        httpClient = networkClient.httpClient
+        httpClient = networkClient.newExternalClient()
     )
-    val freeAiGatewayClient: FreeAiGatewayClient = FreeAiGatewayClient(networkClient.httpClient)
-    val aloReEngine: AloReEngine = AloReEngine(networkClient.httpClient)
+    val freeAiGatewayClient: FreeAiGatewayClient = FreeAiGatewayClient(networkClient.newExternalClient())
+    val aloReEngine: AloReEngine = AloReEngine(networkClient.newExternalClient())
     val controlCenterHttpHandler: ControlCenterHttpHandler = ControlCenterHttpHandler(
         database = database,
         prefsStore = prefsStore,
@@ -85,7 +88,7 @@ class AppContainer(context: Context) {
         freeAiGatewayClient = freeAiGatewayClient
     )
     val webRtcClient: AloWebRtcClient = AloWebRtcClient(context)
-    val signalingClient: AloSignalingSocketClient = AloSignalingSocketClient(networkClient.httpClient)
+    val signalingClient: AloSignalingSocketClient = AloSignalingSocketClient(networkClient.newExternalClient())
     val audioRouter: AloAudioRouter = AloAudioRouter(context)
     val callingRepository: CallingRepository = CallingRepository(
         database = database,
@@ -105,5 +108,14 @@ class AloGatewayApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        // Complete recovery before any service, receiver or UI may dispatch a new job.
+        runBlocking(Dispatchers.IO) {
+            container.prefsStore.purgeLegacyPlaintextCredentials()
+            container.database.boundProjectDao().purgeLegacyPlaintextKeys()
+            container.database.senderChannelDao().purgeLegacyPlaintextKeys()
+            container.database.aiGatewayDao().purgeLegacyPlaintextKeys()
+            container.database.webhookDao().purgeLegacyPlaintextKeys()
+            container.database.smsJobDao().markInterruptedSubmissionsUnknown()
+        }
     }
 }

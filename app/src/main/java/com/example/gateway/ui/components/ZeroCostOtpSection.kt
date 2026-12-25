@@ -86,7 +86,7 @@ fun ZeroCostOtpSection(
     onToggleChannel: (id: String, active: Boolean) -> Unit,
     onDeleteChannel: (id: String) -> Unit,
     onDispatchFreeOtp: (companyCode: String, phone: String, email: String, preferWhatsApp: Boolean) -> Unit,
-    onVerifyFreeOtp: (recipient: String, code: String) -> Unit
+    onVerifyFreeOtp: (companyCode: String, recipient: String, code: String) -> Unit
 ) {
     var otpCompany by rememberSaveable { mutableStateOf("ALO_EDUCATION") }
     var studentPhone by rememberSaveable { mutableStateOf("") }
@@ -231,7 +231,7 @@ fun ZeroCostOtpSection(
                                 color = EmeraldSignal
                             )
                             Text(
-                                text = "Test OTP Code: ${result.debugPreviewCode} (Challenge ${result.challengeId})",
+                                text = "Challenge ${result.challengeId}. Obtain the code from the recipient's device.",
                                 style = MonoLabelStyle,
                                 color = CyanElectric
                             )
@@ -263,7 +263,7 @@ fun ZeroCostOtpSection(
                     OutlinedButton(
                         onClick = {
                             val target = studentPhone.ifBlank { studentEmail }
-                            onVerifyFreeOtp(target, verifyCode)
+                            onVerifyFreeOtp(otpCompany, target, verifyCode)
                         },
                         enabled = !isBusy && verifyCode.isNotBlank() && (studentPhone.isNotBlank() || studentEmail.isNotBlank()),
                         modifier = Modifier
