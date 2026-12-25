@@ -19,19 +19,57 @@ jobs:
   secret-scan:
     name: Secret scan (gitleaks)
     runs-on: ubuntu-latest
-    # PR-diff scan by default (shallow checkout): pre-existing history is
-    # baselined separately, new changes must not introduce secrets.
-    # pull-requests: write lets the action comment findings on the PR.
     permissions:
       contents: read
-      pull-requests: write
     steps:
-      - name: Checkout repository
+      - name: Checkout repository (full history for range scans)
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Run gitleaks
-        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          fetch-depth: 0
+      - name: Download gitleaks CLI (checksum-verified)
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/gitleaks-bin
+          curl -sSfL -o /tmp/gitleaks.tar.gz https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_linux_x64.tar.gz
+          curl -sSfL -o /tmp/gitleaks_checksums.txt https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_checksums.txt
+          grep 'gitleaks_8.24.3_linux_x64.tar.gz' /tmp/gitleaks_checksums.txt | sha256sum -c -
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp/gitleaks-bin gitleaks
+      - name: Scan new changes for secrets
+        run: |
+          set -uo pipefail
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            RANGE="${{ github.event.pull_request.base.sha }}..HEAD"
+          elif [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
+            RANGE="${{ github.event.before }}..${{ github.sha }}"
+          else
+            RANGE=""
+          fi
+          echo "Scanning range: ${RANGE:-<single commit>}"
+          if [ -n "${RANGE}" ]; then
+            /tmp/gitleaks-bin/gitleaks detect --source . --log-opts="${RANGE}" --report-format json --report-path /tmp/gitleaks-report.json --redact
+          else
+            /tmp/gitleaks-bin/gitleaks detect --source . --report-format json --report-path /tmp/gitleaks-report.json --redact
+          fi
+          scan_status=$?
+          python3 - <<'PYEOF'
+          import json, os
+          path = "/tmp/gitleaks-report.json"
+          if os.path.exists(path):
+              with open(path) as fh:
+                  data = fh.read().strip()
+              findings = json.loads(data) if data else []
+          else:
+              findings = []
+          for f in findings:
+              loc = f.get("File", "?")
+              line = f.get("StartLine", 1)
+              rule = f.get("RuleID", "secret")
+              desc = f.get("Description", "")
+              commit = (f.get("Commit", "") or "")[:7]
+              print(f"::error file={loc},line={line},title={rule}::{desc} (commit {commit}, candidate redacted)")
+          print(f"gitleaks findings: {len(findings)}")
+          PYEOF
+          exit "${scan_status}"
 
   shellcheck:
     name: ShellCheck (deploy + gradle wrapper scripts)

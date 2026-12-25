@@ -76,9 +76,27 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Build backend image
-        run: docker build -t alo-gateway-backend:ci platform/backend
+        run: |
+          set -uo pipefail
+          if ! docker build --progress=plain -t alo-gateway-backend:ci platform/backend > /tmp/docker-backend.log 2>&1; then
+            grep -iE "error|failed|not found|no such" /tmp/docker-backend.log | tail -n 15 | while IFS= read -r line; do
+              echo "::error title=Backend docker build::${line}"
+            done
+            tail -n 30 /tmp/docker-backend.log
+            exit 1
+          fi
+          echo "backend image built"
       - name: Build frontend image
-        run: docker build -t alo-gateway-frontend:ci platform/frontend
+        run: |
+          set -uo pipefail
+          if ! docker build --progress=plain -t alo-gateway-frontend:ci platform/frontend > /tmp/docker-frontend.log 2>&1; then
+            grep -iE "error|failed|not found|no such" /tmp/docker-frontend.log | tail -n 15 | while IFS= read -r line; do
+              echo "::error title=Frontend docker build::${line}"
+            done
+            tail -n 30 /tmp/docker-frontend.log
+            exit 1
+          fi
+          echo "frontend image built"
       - name: Validate compose file
         run: |
           cd platform && cp .env.example .env

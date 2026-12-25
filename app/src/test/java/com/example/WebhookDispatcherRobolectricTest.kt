@@ -54,12 +54,12 @@ class WebhookDispatcherRobolectricTest {
             .addSubjectAlternativeName("localhost")
             .build()
         server = MockWebServer()
-        server.useHttps(held, false)
+        server.useHttps(held.sslSocketFactory(), false)
         server.start()
 
         val trust = HandshakeCertificates.Builder()
             .heldCertificate(held)
-            .addTrustedCertificate(held.certificatePem())
+            .addTrustedCertificate(held.certificate)
             .build()
         testClient = OkHttpClient.Builder()
             .sslSocketFactory(trust.sslSocketFactory(), trust.trustManager as X509TrustManager)
@@ -135,7 +135,7 @@ class WebhookDispatcherRobolectricTest {
         val result = dispatcher().sendTestPing(endpoint, "device-1")
         assertTrue(result.isSuccess)
         assertEquals(200, result.getOrNull())
-        val codes = deliveries().map { it.httpStatus }.sorted()
+        val codes = deliveries().map { it.httpStatus ?: -1 }.sorted()
         assertEquals(listOf(200, 503), codes)
         assertEquals(2, server.requestCount)
     }
