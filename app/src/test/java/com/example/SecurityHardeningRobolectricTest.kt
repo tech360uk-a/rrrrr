@@ -120,9 +120,9 @@ class SecurityHardeningRobolectricTest {
     @Test fun `carrier failures and uncertain submissions can never be retried in place`() = runTest {
         val dao = db.smsJobDao()
         val now = System.currentTimeMillis()
-        dao.insertIfAbsent(job("radio-failed").copy(status = SmsJobStatus.FAILED.name,
+        dao.insertIfAbsent(job("radio-failed", "scope:radio-failed").copy(status = SmsJobStatus.FAILED.name,
             submittedAt = now - 1000, nextRetryAt = now - 100, maxRetries = 5))
-        dao.insertIfAbsent(job("unknown").copy(status = SmsJobStatus.UNKNOWN.name,
+        dao.insertIfAbsent(job("unknown", "scope:unknown").copy(status = SmsJobStatus.UNKNOWN.name,
             submittedAt = now - 1000, maxRetries = 5))
         assertTrue(dao.getRetryableFailedJobs(now).isEmpty())
         assertTrue(dao.getAllFailedOrUnknownJobs().isEmpty())
@@ -130,7 +130,7 @@ class SecurityHardeningRobolectricTest {
         assertEquals(0, dao.requeueJobForManualRetry("radio-failed", 6))
         assertEquals(0, dao.requeueJobForManualRetry("unknown", 6))
         assertNull(dao.nextDeferredAt())
-        dao.insertIfAbsent(job("pre-radio").copy(status = SmsJobStatus.FAILED.name, maxRetries = 5))
+        dao.insertIfAbsent(job("pre-radio", "scope:pre-radio").copy(status = SmsJobStatus.FAILED.name, maxRetries = 5))
         assertEquals(1, dao.requeueJobForManualRetry("pre-radio", 6))
         assertEquals(SmsJobStatus.QUEUED.name, dao.getById("pre-radio")?.status)
     }
