@@ -88,7 +88,8 @@ class GatewayRepository(
     private val aloReEngine: AloReEngine,
     private val freeAiGatewayClient: FreeAiGatewayClient,
     private val mqttTelemetryClient: MqttTelemetryClient = MqttTelemetryClient(),
-    private val systemHealthMonitor: SystemHealthMonitor? = null
+    private val systemHealthMonitor: SystemHealthMonitor? = null,
+    private val startupRecoveryGate: com.example.gateway.security.StartupRecoveryGate? = null
 ) {
     private val dispatchMutex = Mutex()
     val configFlow: Flow<GatewayConfig> = prefsStore.configFlow
@@ -477,7 +478,10 @@ class GatewayRepository(
      * Called reactively by SmsGatewayService whenever the local `sms_jobs` table changes,
      * dispatching due QUEUED/ACCEPTED tasks via SmsManager and reporting status back to ALO CRM.
      */
-    suspend fun dispatchPendingFromDatabaseLocked(): Int = dispatchMutex.withLock {
+    suspend fun dispatchPendingFromDatabaseLocked(): Int {
+        // See SmsDispatcher.dispatchJob: startup recovery precedes first dispatch.
+        startupRecoveryGate?.await()
+        return dispatchMutex.withLock {
         val now = System.currentTimeMillis()
         val pending = database.smsJobDao().getPendingDispatchJobs(now)
             .filter { it.scheduledAt == null || it.scheduledAt <= now }
@@ -492,6 +496,7 @@ class GatewayRepository(
             syncJobStatusIfRemote(job.id)
         }
         dispatched
+        }
     }
 
     suspend fun enqueuePendingSmsTask(
@@ -1613,9 +1618,12 @@ class GatewayRepository(
         apiKey: String
     ): OperationOutcome<AiGatewayEntity> {
         val cleanUrl = endpointUrl.trim().trimEnd('/')
-        if (!AloCallingEngine.isAllowedProjectUrl(cleanUrl, allowPrivateLanHttp = true)) {
+        // HTTPS is required in production (the endpoint receives a Bearer API key);
+        // private-LAN HTTP is a debug-build-only development allowance.
+        if (!AloCallingEngine.isAllowedProjectUrl(cleanUrl, allowPrivateLanHttp = BuildConfig.DEBUG)) {
             return OperationOutcome.Failure(
-                "Gateway endpoint must use HTTPS or a private LAN HTTP IP (e.g. http://192.168.1.50:11434)."
+                "Gateway endpoint must use HTTPS. Private LAN HTTP is allowed only in debug builds " +
+                    "(e.g. http://192.168.1.50:11434)."
             )
         }
         val cleanModel = modelId.trim()

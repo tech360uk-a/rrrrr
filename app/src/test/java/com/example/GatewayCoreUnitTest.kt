@@ -23,6 +23,8 @@ import com.example.gateway.otp.ZeroCostOtpRouter
 import com.example.gateway.security.AuthHeaderScheme
 import com.example.gateway.security.E2eeCipher
 import com.example.gateway.security.KeystoreCryptoManager
+import com.example.gateway.security.SlidingWindowRateLimiter
+import com.example.gateway.security.runStartupRecoverySteps
 import com.example.gateway.security.QrCodeEncoder
 import com.example.gateway.security.QrParseResult
 import com.example.gateway.security.QrProvisioningManager
@@ -43,8 +45,17 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.runTest
+import java.nio.charset.StandardCharsets
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.util.Base64 as JavaBase64
+import javax.crypto.Cipher
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
 
 class GatewayCoreUnitTest {
 
@@ -712,5 +723,147 @@ class GatewayCoreUnitTest {
         assertEquals(AuthHeaderScheme.X_ALO_AUTH, AuthHeaderScheme.fromStored("X_ALO_AUTH"))
         assertEquals(AuthHeaderScheme.BEARER, AuthHeaderScheme.fromStored("UNKNOWN_SCHEME"))
         assertEquals(AuthHeaderScheme.BEARER, AuthHeaderScheme.fromStored(null))
+    }
+
+    @Test
+    fun `structured url validation rejects lookalike hosts userinfo and public http`() {
+        // HTTPS on real hosts is allowed in both modes.
+        assertTrue(AloCallingEngine.isAllowedProjectUrl("https://api.example.com/v1", false))
+        assertTrue(AloCallingEngine.isAllowedProjectUrl("https://alolabs.net:8443/api", true))
+        // Embedded credentials are always rejected.
+        assertFalse(AloCallingEngine.isAllowedProjectUrl("https://user:pass@api.example.com/", false))
+        assertFalse(AloCallingEngine.isAllowedProjectUrl("http://user@192.168.1.10/", true))
+        // Lookalike hostnames that begin with private-looking prefixes are rejected:
+        // HTTP-LAN acceptance requires an IP *literal*.
+        assertFalse(AloCallingEngine.isAllowedProjectUrl("http://192.168.evil.example/", true))
+        assertFalse(AloCallingEngine.isAllowedProjectUrl("http://10.evil.example/", true))
+        assertFalse(AloCallingEngine.isAllowedProjectUrl("http://172.16.evil.example/", true))
+        assertFalse(AloCallingEngine.isAllowedProjectUrl("http://localhost.evil.example/", true))
+        // Genuine private literals and localhost pass only when LAN HTTP is allowed.
+        assertTrue(AloCallingEngine.isAllowedProjectUrl("http://192.168.1.40:8080/api", true))
+        assertTrue(AloCallingEngine.isAllowedProjectUrl("http://10.0.0.5/", true))
+        assertTrue(AloCallingEngine.isAllowedProjectUrl("http://172.20.1.5/", true))
+        assertTrue(AloCallingEngine.isAllowedProjectUrl("http://localhost:11434/", true))
+        assertFalse(AloCallingEngine.isAllowedProjectUrl("http://192.168.1.40/", false))
+        // Public IPs, malformed octets, leading zeros, odd schemes, whitespace.
+        assertFalse(AloCallingEngine.isAllowedProjectUrl("http://8.8.8.8/", true))
+        assertFalse(AloCallingEngine.isAllowedProjectUrl("http://192.168.1.999/", true))
+        assertFalse(AloCallingEngine.isAllowedProjectUrl("http://192.168.001.1/", true))
+        assertFalse(AloCallingEngine.isAllowedProjectUrl("ftp://192.168.1.40/", true))
+        assertFalse(AloCallingEngine.isAllowedProjectUrl("https://exa mple.com/", false))
+        assertFalse(AloCallingEngine.isAllowedProjectUrl("https://", false))
+        assertFalse(AloCallingEngine.isAllowedProjectUrl("", true))
+    }
+
+    @Test
+    fun `sliding window limiter enforces window lockout and reset`() {
+        var now = 1_000_000L
+        val limiter = SlidingWindowRateLimiter(clock = { now })
+        val key = "cred-hash"
+        repeat(3) { assertTrue(limiter.tryAcquire(key, 3, 60_000L)) }
+        assertFalse(limiter.tryAcquire(key, 3, 60_000L)) // 4th exceeds
+        assertTrue(limiter.isBlocked(key, 3, 60_000L))
+        // Window expiry frees the key.
+        now += 60_001L
+        assertFalse(limiter.isBlocked(key, 3, 60_000L))
+        assertTrue(limiter.tryAcquire(key, 3, 60_000L))
+        // Lockout: crossing the limit locks for the lockout duration.
+        val locked = "locked-key"
+        repeat(2) { assertTrue(limiter.tryAcquire(locked, 2, 60_000L, 30_000L)) }
+        assertFalse(limiter.tryAcquire(locked, 2, 60_000L, 30_000L)) // engages lockout
+        now += 10_000L
+        assertTrue(limiter.isBlocked(locked, 2, 60_000L))
+        assertTrue(limiter.retryAfterMs(locked, 2, 60_000L) in 1..30_000L)
+        now += 21_000L // past lockout (window may also have rolled)
+        limiter.reset(locked)
+        assertFalse(limiter.isBlocked(locked, 2, 60_000L))
+        assertTrue(limiter.tryAcquire(locked, 2, 60_000L, 30_000L))
+    }
+
+    @Test
+    fun `e2ee v2 format carries kdf params and legacy v1 payloads still decrypt`() {
+        val encrypted = E2eeCipher.encrypt("otp-body-123456", "correct horse battery")
+        assertTrue(encrypted.startsWith("e2ee:v2:600000:"))
+        assertEquals("otp-body-123456", E2eeCipher.decrypt(encrypted, "correct horse battery").getOrNull())
+
+        // Build a legacy v1 payload exactly as pre-v2 code produced it (65,536 iters).
+        val salt = ByteArray(16) { it.toByte() }
+        val iv = ByteArray(12) { (it * 7).toByte() }
+        val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+        val keyBytes = factory.generateSecret(
+            PBEKeySpec("correct horse battery".toCharArray(), salt, 65_536, 256)
+        ).encoded
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(128, iv))
+        val ct = cipher.doFinal("legacy-body".toByteArray(StandardCharsets.UTF_8))
+        fun b64(b: ByteArray) = JavaBase64.getEncoder().encodeToString(b)
+        val legacy = "e2ee:v1:${b64(salt)}:${b64(iv)}:${b64(ct)}"
+        assertTrue(E2eeCipher.isEncryptedPayload(legacy))
+        assertEquals("legacy-body", E2eeCipher.decrypt(legacy, "correct horse battery").getOrNull())
+        assertTrue(E2eeCipher.decrypt(legacy, "wrong passphrase").isFailure)
+
+        // Malformed / tampered / out-of-range iteration counts fail closed.
+        assertTrue(E2eeCipher.decrypt("e2ee:v2:notanumber:a:b:c", "pw").isFailure)
+        assertTrue(E2eeCipher.decrypt("e2ee:v2:999999999:a:b:c", "pw").isFailure)
+        assertTrue(E2eeCipher.decrypt("e2ee:v9:whatever", "pw").isFailure)
+        val tampered = encrypted.dropLast(4) + "AAAA"
+        assertTrue(E2eeCipher.decrypt(tampered, "correct horse battery").isFailure)
+    }
+
+    @Test
+    fun `decrypt result distinguishes empty malformed and legacy plaintext`() {
+        val crypto = KeystoreCryptoManager()
+        assertEquals("", crypto.decryptResult("").getOrNull())
+        assertTrue(crypto.decryptResult("RAW:plaintext-secret").isFailure)
+        assertTrue(crypto.decryptResult("no-separator-here").isFailure)
+        // Legacy wrapper keeps historic behaviour for existing callers.
+        assertEquals("", crypto.decrypt("RAW:plaintext-secret"))
+        assertEquals("", crypto.decrypt("no-separator-here"))
+    }
+
+    @Test
+    fun `otp recipient mask never exposes full phone or email`() {
+        val maskedPhone = ZeroCostOtpRouter.maskRecipientForLog("+8801711000101", "")
+        assertFalse(maskedPhone.contains("1711000101"))
+        assertEquals("+•••01", maskedPhone)
+        val maskedEmail = ZeroCostOtpRouter.maskRecipientForLog("", "student@aloeducation.com")
+        assertFalse(maskedEmail.contains("student"))
+        assertEquals("s***@aloeducation.com", maskedEmail)
+    }
+
+    @Test
+    fun `startup recovery steps fail soft retry and time out per step`() = runTest {
+        val ran = mutableListOf<String>()
+        var flakyAttempts = 0
+        val failed = runStartupRecoverySteps(
+            steps = listOf(
+                "ok" to { ran += "ok" },
+                "alwaysFails" to { ran += "alwaysFails"; throw IllegalStateException("boom") },
+                "flaky" to {
+                    ran += "flaky"
+                    flakyAttempts++
+                    if (flakyAttempts == 1) throw IllegalStateException("first attempt")
+                },
+                "slow" to { delay(60_000L) }
+            ),
+            perStepTimeoutMs = 100L,
+            maxAttempts = 2,
+            retryDelayMs = 1L
+        )
+        assertEquals(listOf("alwaysFails", "slow"), failed)
+        assertEquals(2, flakyAttempts)
+        assertTrue(ran.contains("ok"))
+        // A later step still runs after an earlier permanent failure.
+        assertTrue(ran.contains("flaky"))
+    }
+
+    @Test
+    fun `qr encoder handles large payloads at boundary versions`() {
+        val large = "alo://node?" + "k=v&".repeat(60)
+        val qr = QrCodeEncoder.encode(large)
+        assertEquals(qr.modules.size, qr.size * qr.size)
+        assertTrue(qr.get(0, 0))
+        assertTrue(qr.get(qr.size - 1, 0))
+        assertTrue(qr.get(0, qr.size - 1))
     }
 }

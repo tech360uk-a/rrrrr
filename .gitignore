@@ -15,8 +15,29 @@
 .cxx
 local.properties
 .env
+.env.*
+!.env.example
 debug.keystore
+
+# Signing material and production secrets — never commit (Phase 0).
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+*.aab
+*.apk
 
 /deploy/ubuntu/.env.production
 /deploy/ubuntu/nginx.rendered.conf
 /deploy/ubuntu/backups/
+
+# Independent cloud platform (platform/) local artifacts and secrets
+platform/**/.env
+platform/**/.env.*
+!platform/**/.env.example
+platform/**/node_modules/
+platform/**/.next/
+platform/**/dist/
+platform/**/*.db
+platform/**/*.db-journal

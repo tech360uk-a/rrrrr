@@ -261,6 +261,20 @@ interface OtpRecordDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(record: OtpRecordEntity)
 
+    /** OTP issuance count for abuse limiting: records for a recipient+company since [since]. */
+    @Query("SELECT COUNT(*) FROM otp_records WHERE companyCode = :company " +
+        "AND (recipientPhone = :recipient OR recipientEmail = :recipient) AND createdAt >= :since")
+    suspend fun countIssuedSince(recipient: String, company: String, since: Long): Int
+
+    /** OTP issuance count for a whole company since [since] (company-level cap). */
+    @Query("SELECT COUNT(*) FROM otp_records WHERE companyCode = :company AND createdAt >= :since")
+    suspend fun countIssuedForCompanySince(company: String, since: Long): Int
+
+    /** Latest issuance time for a recipient+company, or null if none (cooldown checks). */
+    @Query("SELECT MAX(createdAt) FROM otp_records WHERE companyCode = :company " +
+        "AND (recipientPhone = :recipient OR recipientEmail = :recipient)")
+    suspend fun lastIssuedAt(recipient: String, company: String): Long?
+
     @Query("UPDATE otp_records SET status = :status, attempts = :attempts, verifiedAt = :verifiedAt " +
         "WHERE id = :id AND status = 'DISPATCHED' AND attempts = :expectedAttempts")
     suspend fun updateVerificationIfActive(id: String, expectedAttempts: Int, status: String,

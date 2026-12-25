@@ -362,4 +362,40 @@ class SecurityHardeningRobolectricTest {
         }
     }
 
+    @Test fun `repeated bad local api keys engage authentication lockout`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val crypto = KeystoreCryptoManager { SecretKeySpec(ByteArray(32) { 5 }, "AES") }
+        val prefs = GatewayPreferencesStore(context, crypto)
+        val network = AloNetworkClient()
+        val dispatcher = SmsDispatcher(context, db.smsJobDao(), db.simConfigDao(), db.auditLogDao(),
+            prefs, db.smsLogDao(), db.smsSegmentDao())
+        val otp = com.example.gateway.otp.ZeroCostOtpRouter(db, crypto, dispatcher, network.newExternalClient())
+        val control = ControlCenterHttpHandler(db, prefs, crypto,
+            AloReEngine(network.newExternalClient()), FreeAiGatewayClient(network.newExternalClient()))
+        val server = LocalHttpGatewayServer(db, prefs, crypto,
+            DeviceTelemetryCollector(context, db.simConfigDao()), dispatcher, otp, control)
+        val port = ServerSocket(0).use { it.localPort }
+        server.start(port)
+        try {
+            repeat(50) { if (server.runningPort != null) return@repeat; Thread.sleep(20) }
+            assertEquals(port, server.runningPort)
+            fun badRequest(): String = Socket("127.0.0.1", port).use { socket ->
+                socket.soTimeout = 3000
+                socket.getOutputStream().write(
+                    ("GET /v1/health HTTP/1.1\r\nHost: localhost\r\n" +
+                        "x-api-key: wrong-key-12345\r\nContent-Length: 0\r\n\r\n").toByteArray()
+                )
+                socket.getInputStream().bufferedReader().readText()
+            }
+            // 10 failures are tolerated, the 11th engages the lockout (still 401),
+            // and the next attempt is rejected with 429 before any auth work.
+            repeat(11) { attempt ->
+                assertTrue("attempt ${attempt + 1}", badRequest().startsWith("HTTP/1.1 401"))
+            }
+            assertTrue(badRequest().startsWith("HTTP/1.1 429"))
+        } finally {
+            server.stop()
+        }
+    }
+
 }

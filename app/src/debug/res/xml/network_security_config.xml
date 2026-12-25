@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  DEBUG-BUILD ONLY override (app/src/main keeps cleartextTrafficPermitted="false").
+  Permits the debug-only private-LAN HTTP allowances in code (BuildConfig.DEBUG-gated
+  URL validation) so local development against a LAN Ollama/bridge works. This file
+  is never packaged into release builds. Never use a debug APK on an untrusted network.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

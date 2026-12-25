@@ -32,7 +32,8 @@ class SmsDispatcher(
     private val prefsStore: GatewayPreferencesStore,
     private val smsLogDao: SmsLogDao? = null,
     private val smsSegmentDao: SmsSegmentDao,
-    private val permissionChecker: SmsPermissionChecker = PermissionManager(context)
+    private val permissionChecker: SmsPermissionChecker = PermissionManager(context),
+    private val startupRecoveryGate: com.example.gateway.security.StartupRecoveryGate? = null
 ) {
     companion object {
         const val ACTION_SMS_SENT = "com.example.gateway.ACTION_SMS_SENT"
@@ -59,6 +60,10 @@ class SmsDispatcher(
     private val dispatchMutex = Mutex()
 
     suspend fun dispatchJob(job: SmsJobEntity): SmsJobStatus {
+        // Startup recovery (purges / interrupted-submission marking) must finish
+        // before the first radio submission; awaiting here keeps that guarantee
+        // without any main-thread work in Application.onCreate.
+        startupRecoveryGate?.await()
         dispatchMutex.lock()
         try {
             return dispatchLocked(job)

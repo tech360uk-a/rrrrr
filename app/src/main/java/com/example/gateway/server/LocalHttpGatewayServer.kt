@@ -64,6 +64,13 @@ class LocalHttpGatewayServer(
         private const val MAX_BULK_ITEMS = 50
         private const val MAX_HEADERS = 48
         private const val MAX_HEADER_BYTES = 16_384
+        // Authentication throttling: 10 failed keys per 10 min per supplied-key
+        // hash engages a 15 min lockout; successful auth resets the counter.
+        private const val MAX_AUTH_FAILURES = 10
+        private const val AUTH_WINDOW_MS = 10 * 60_000L
+        private const val AUTH_LOCKOUT_MS = 15 * 60_000L
+        // Per-credential request ceiling (device SMS limits apply on top).
+        private const val MAX_REQUESTS_PER_MINUTE = 900
 
         fun discoverLocalIpv4Addresses(): List<String> {
             return runCatching {
@@ -85,6 +92,8 @@ class LocalHttpGatewayServer(
         }
     }
 
+    private val authLimiter = com.example.gateway.security.SlidingWindowRateLimiter()
+    private val requestLimiter = com.example.gateway.security.SlidingWindowRateLimiter()
     private val connections = Semaphore(12)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile
@@ -202,9 +211,41 @@ class LocalHttpGatewayServer(
                     ?.substring(7)?.trim()
                 ?: ""
 
+            // Throttle authentication attempts before any credential decryption work:
+            // the limiter key is a SHA-256 prefix of the supplied key, never the key.
+            val authKey = com.example.gateway.security.rateLimitKeyFor(suppliedKey)
+            if (authLimiter.isBlocked(authKey, MAX_AUTH_FAILURES, AUTH_WINDOW_MS)) {
+                val retryMs = authLimiter.retryAfterMs(authKey, MAX_AUTH_FAILURES, AUTH_WINDOW_MS)
+                writeJson(output, 429, errorJson("Too many authentication failures; retry after ${retryMs}ms"))
+                return
+            }
+
             val principal: AuthPrincipal? = authenticatePrincipal(expectedKey, suppliedKey)
             if (principal == null) {
+                val wasBlocked = authLimiter.isBlocked(authKey, MAX_AUTH_FAILURES, AUTH_WINDOW_MS)
+                authLimiter.prune(AUTH_WINDOW_MS)
+                authLimiter.tryAcquire(authKey, MAX_AUTH_FAILURES, AUTH_WINDOW_MS, AUTH_LOCKOUT_MS)
+                if (!wasBlocked && authLimiter.isBlocked(authKey, MAX_AUTH_FAILURES, AUTH_WINDOW_MS)) {
+                    database.auditLogDao().insert(
+                        AuditLogEntity(
+                            category = "LOCAL_API",
+                            severity = AuditSeverity.WARN.name,
+                            title = "Local API authentication lockout engaged",
+                            detail = "Credential-hash prefix ${authKey.take(8)} locked after repeated failures."
+                        )
+                    )
+                }
                 writeJson(output, 401, errorJson("Unauthorized: private ALO project or gateway x-api-key required"))
+                return
+            }
+            authLimiter.reset(authKey)
+            if (!requestLimiter.tryAcquire(
+                    "cred:${principal.credentialId}",
+                    MAX_REQUESTS_PER_MINUTE,
+                    60_000L
+                )
+            ) {
+                writeJson(output, 429, errorJson("Per-credential request limit exceeded"))
                 return
             }
             principal.project?.let { prj ->
@@ -658,6 +699,7 @@ class LocalHttpGatewayServer(
             431 -> "Request Header Fields Too Large"
             409 -> "Conflict"
             422 -> "Unprocessable Entity"
+            429 -> "Too Many Requests"
             502 -> "Bad Gateway"
             else -> "Error"
         }

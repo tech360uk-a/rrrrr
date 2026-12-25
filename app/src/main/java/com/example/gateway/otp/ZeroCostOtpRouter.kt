@@ -1,5 +1,6 @@
 package com.example.gateway.otp
 
+import com.example.BuildConfig
 import com.example.gateway.calling.domain.AloCallingEngine
 import com.example.gateway.data.local.AloGatewayDatabase
 import com.example.gateway.data.local.AuditLogEntity
@@ -9,6 +10,7 @@ import com.example.gateway.data.local.SenderChannelEntity
 import com.example.gateway.data.local.SmsJobEntity
 import com.example.gateway.data.local.SmsJobStatus
 import com.example.gateway.security.KeystoreCryptoManager
+import com.example.gateway.security.rateLimitKeyFor
 import com.example.gateway.sms.SmsDispatcher
 import com.example.gateway.sms.SmsSegmentCalculator
 import kotlinx.coroutines.Dispatchers
@@ -59,6 +61,11 @@ class ZeroCostOtpRouter(
         const val TYPE_ANDROID_SIM = "ANDROID_SIM"
         const val TYPE_GMAIL_SMTP = "GMAIL_SMTP"
         private const val DEFAULT_EXPIRY_MS = 5 * 60_000L
+        // Issuance abuse limits (see dispatchFreeOtp): 30s per-recipient cooldown,
+        // 5/hour per recipient, 100/hour per company — across all channels.
+        private const val OTP_RECIPIENT_COOLDOWN_MS = 30_000L
+        private const val OTP_RECIPIENT_HOURLY_MAX = 5
+        private const val OTP_COMPANY_HOURLY_MAX = 100
 
         /**
          * Pure selection helper ordering active channels for a company/project (or "ALL" shared pool)
@@ -81,6 +88,16 @@ class ZeroCostOtpRouter(
                     .thenBy { it.priorityOrder }
                     .thenBy { it.sentCount }
             )
+        }
+
+        /** Redacted recipient label for audit logs — never a full phone/email. */
+        fun maskRecipientForLog(phone: String, email: String): String {
+            if (phone.isNotBlank()) {
+                val digits = phone.filter { it.isDigit() }
+                return "+•••${digits.takeLast(2)}"
+            }
+            val at = email.indexOf('@')
+            return if (at > 0) "${email.first()}***${email.substring(at)}" else "***"
         }
 
         fun generateNumericOtp(length: Int = 6): String {
@@ -115,8 +132,10 @@ class ZeroCostOtpRouter(
                 if (!SmsSegmentCalculator.isValidPhoneNumber(cleanAddr)) {
                     return Result.failure(IllegalArgumentException("Enter a valid WhatsApp sender number (e.g., +8801805020100)."))
                 }
-                if (whatsappBridgeUrl.isNotBlank() && !AloCallingEngine.isAllowedProjectUrl(whatsappBridgeUrl, allowPrivateLanHttp = true)) {
-                    return Result.failure(IllegalArgumentException("WhatsApp bridge URL must use HTTPS or internal LAN HTTP."))
+                // The bridge payload contains the OTP code itself: HTTPS is required
+                // in production; private-LAN HTTP is a debug-build-only allowance.
+                if (whatsappBridgeUrl.isNotBlank() && !AloCallingEngine.isAllowedProjectUrl(whatsappBridgeUrl, allowPrivateLanHttp = BuildConfig.DEBUG)) {
+                    return Result.failure(IllegalArgumentException("WhatsApp bridge URL must use HTTPS (private LAN HTTP is allowed only in debug builds)."))
                 }
             }
             TYPE_ANDROID_SIM -> {
@@ -191,6 +210,41 @@ class ZeroCostOtpRouter(
 
         if (normPhone.isBlank() && normEmail.isBlank()) {
             return Result.failure(IllegalArgumentException("Provide a valid E.164 phone number or non-disposable email address."))
+        }
+
+        // Centralized issuance abuse limits (all channels funnel through here):
+        // per-recipient cooldown + per-recipient hourly cap + per-company hourly cap.
+        // Backed by otp_records, so limits survive process restarts. Recipients are
+        // never written to audit logs in full (hash prefix only).
+        val issuanceNow = System.currentTimeMillis()
+        val recipientKey = normPhone.ifBlank { normEmail }
+        val lastIssued = database.otpRecordDao().lastIssuedAt(recipientKey, cleanCompany)
+        if (lastIssued != null && issuanceNow - lastIssued < OTP_RECIPIENT_COOLDOWN_MS) {
+            database.auditLogDao().insert(com.example.gateway.data.local.AuditLogEntity(
+                category = "ZERO_COST_OTP",
+                severity = com.example.gateway.data.local.AuditSeverity.WARN.name,
+                title = "OTP issuance cooled down",
+                detail = "Recipient-hash ${rateLimitKeyFor(recipientKey).take(8)} company=$cleanCompany cooldown active."
+            ))
+            return Result.failure(IllegalStateException(
+                "Please wait before requesting another OTP for this recipient."
+            ))
+        }
+        val recipientHourly = database.otpRecordDao().countIssuedSince(
+            recipientKey, cleanCompany, issuanceNow - 3_600_000L
+        )
+        if (recipientHourly >= OTP_RECIPIENT_HOURLY_MAX) {
+            return Result.failure(IllegalStateException(
+                "OTP hourly limit reached for this recipient; try again later."
+            ))
+        }
+        val companyHourly = database.otpRecordDao().countIssuedForCompanySince(
+            cleanCompany, issuanceNow - 3_600_000L
+        )
+        if (companyHourly >= OTP_COMPANY_HOURLY_MAX) {
+            return Result.failure(IllegalStateException(
+                "OTP hourly limit reached for this company; try again later."
+            ))
         }
 
         val challengeId = "otp-${UUID.randomUUID().toString().take(12)}"
@@ -495,7 +549,7 @@ class ZeroCostOtpRouter(
                 category = "ZERO_COST_OTP",
                 severity = AuditSeverity.INFO.name,
                 title = "Free OTP sent via $channelUsed ($companyCode)",
-                detail = "$deliveryNote • To ${recipientPhone.ifBlank { recipientEmail }}"
+                detail = "$deliveryNote • To ${maskRecipientForLog(recipientPhone, recipientEmail)}"
             )
         )
     }
