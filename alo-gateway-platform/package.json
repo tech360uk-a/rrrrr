@@ -1,0 +1,15 @@
+{
+  "name": "alo-gateway-platform",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Independent ALO Gateway Cloud SMS Platform, API Key Service, QR Device Pairing, Campaign & Suppression Engine, and Owner Bootstrap",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "worker": "node src/worker.mjs",
+    "test": "node --test test/platform.test.mjs"
+  }
+}

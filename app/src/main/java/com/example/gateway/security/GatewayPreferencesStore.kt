@@ -100,7 +100,8 @@ data class GatewayConfig(
     val mqttQos: Int = 1,
     val mqttLastPublishedAt: Long = 0L,
     val mqttLastPublishOk: Boolean? = null,
-    val mqttLastError: String? = null
+    val mqttLastError: String? = null,
+    val manualSimNumbers: Map<Int, String> = emptyMap()
 )
 
 class GatewayPreferencesStore(
@@ -157,6 +158,7 @@ class GatewayPreferencesStore(
         val LAST_AUTH_CHECK_AT = longPreferencesKey("last_auth_check_at")
         val LAST_AUTH_CHECK_OK = booleanPreferencesKey("last_auth_check_ok")
         val LAST_AUTH_CHECK_MSG = stringPreferencesKey("last_auth_check_msg")
+        val ENC_MANUAL_SIM_NUMBERS = stringPreferencesKey("enc_manual_sim_numbers")
     }
 
     val configFlow: Flow<GatewayConfig> = context.gatewayDataStore.data.map { prefs ->
@@ -167,6 +169,8 @@ class GatewayPreferencesStore(
         val rawLocalKey = crypto.decrypt(prefs[Keys.ENC_LOCAL_API_KEY].orEmpty())
         val rawE2ee = crypto.decrypt(prefs[Keys.ENC_E2EE_PASSPHRASE].orEmpty())
         val rawMqttPass = crypto.decrypt(prefs[Keys.ENC_MQTT_PASSWORD].orEmpty())
+        val rawManualSims = crypto.decrypt(prefs[Keys.ENC_MANUAL_SIM_NUMBERS].orEmpty())
+        val parsedManualSims = parseManualSimMap(rawManualSims)
         val authScheme = AuthHeaderScheme.fromStored(prefs[Keys.AUTH_HEADER_SCHEME])
         val statusName = prefs[Keys.ENROLLMENT_STATUS] ?: EnrollmentStatus.UNENROLLED.name
         val status = runCatching { EnrollmentStatus.valueOf(statusName) }
@@ -227,7 +231,8 @@ class GatewayPreferencesStore(
             mqttQos = (prefs[Keys.MQTT_QOS] ?: 1).coerceIn(0, 1),
             mqttLastPublishedAt = prefs[Keys.MQTT_LAST_PUBLISHED_AT] ?: 0L,
             mqttLastPublishOk = prefs[Keys.MQTT_LAST_PUBLISH_OK],
-            mqttLastError = prefs[Keys.MQTT_LAST_ERROR]
+            mqttLastError = prefs[Keys.MQTT_LAST_ERROR],
+            manualSimNumbers = parsedManualSims
         )
     }
 
@@ -559,5 +564,35 @@ class GatewayPreferencesStore(
                 prefs[Keys.MQTT_LAST_ERROR] = error
             }
         }
+    }
+
+    suspend fun saveManualSimNumber(subscriptionId: Int, normalizedE164OrBlank: String) {
+        context.gatewayDataStore.edit { prefs ->
+            val current = parseManualSimMap(crypto.decrypt(prefs[Keys.ENC_MANUAL_SIM_NUMBERS].orEmpty())).toMutableMap()
+            if (normalizedE164OrBlank.isBlank()) {
+                current.remove(subscriptionId)
+            } else {
+                current[subscriptionId] = normalizedE164OrBlank.trim()
+            }
+            if (current.isEmpty()) {
+                prefs.remove(Keys.ENC_MANUAL_SIM_NUMBERS)
+            } else {
+                val encoded = current.entries.joinToString(";") { "${it.key}=${it.value}" }
+                prefs[Keys.ENC_MANUAL_SIM_NUMBERS] = crypto.encrypt(encoded)
+            }
+        }
+    }
+
+    private fun parseManualSimMap(raw: String): Map<Int, String> {
+        if (raw.isBlank()) return emptyMap()
+        return raw.split(";")
+            .mapNotNull { entry ->
+                val idx = entry.indexOf('=')
+                if (idx <= 0) return@mapNotNull null
+                val subId = entry.substring(0, idx).toIntOrNull() ?: return@mapNotNull null
+                val value = entry.substring(idx + 1).trim()
+                if (value.isBlank()) null else subId to value
+            }
+            .toMap()
     }
 }

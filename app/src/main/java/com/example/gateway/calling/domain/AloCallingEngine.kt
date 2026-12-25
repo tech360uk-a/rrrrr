@@ -9,53 +9,42 @@ object AloCallingEngine {
 
     const val ALO_MAIN_WHATSAPP_LOCAL = "01805020100"
     const val ALO_MAIN_WHATSAPP_E164 = "+8801805020100"
-    const val ALO_COO_URGENT_LOCAL = "01805020101"
-    const val ALO_COO_URGENT_E164 = "+8801805020101"
     val FOLLOW_UP_DAY_OFFSETS = listOf(3, 7, 14, 21, 25, 30)
 
     private val DHAKA_ZONE: ZoneId = ZoneId.of("Asia/Dhaka")
     private val STUDENT_ID_REGEX = Regex("^AE-\\d{8}$")
+    private val BD_LOCAL_REGEX = Regex("^01[3-9]\\d{8}$")
+    private val BD_NO_PLUS_REGEX = Regex("^8801[3-9]\\d{8}$")
+    private val E164_REGEX = Regex("^\\+[1-9]\\d{7,14}$")
 
     /**
-     * Canonical ALO Education 20-number WhatsApp pool:
-     * - 01805020100: Main brand line
-     * - 01805020101: COO 24/7 urgent support line
-     * - 01805020102 - 01805020119: 18 employee WhatsApp pool lines
+     * Validates and normalizes a server-delivered urgent support hotline number.
+     * Owner/hotline numbers must never be hardcoded in client source or APK resources.
      */
-    fun defaultWhatsAppPool(): List<WhatsAppPoolNumber> {
-        val list = mutableListOf(
-            WhatsAppPoolNumber(
-                e164 = ALO_MAIN_WHATSAPP_E164,
-                localNumber = ALO_MAIN_WHATSAPP_LOCAL,
-                role = PoolNumberRole.MAIN_BRAND,
-                label = "ALO Main Brand Desk",
-                assignedBranchId = "HQ"
-            ),
-            WhatsAppPoolNumber(
-                e164 = ALO_COO_URGENT_E164,
-                localNumber = ALO_COO_URGENT_LOCAL,
-                role = PoolNumberRole.COO_URGENT_24_7,
-                label = "COO 24/7 Urgent Line",
-                assignedBranchId = "HQ"
-            )
-        )
-        for (suffix in 102..119) {
-            val local = "01805020$suffix"
-            val branch = when (suffix % 3) {
-                0 -> "DHK-MAIN"
-                1 -> "CTG-BR"
-                else -> "SYL-BR"
-            }
-            list += WhatsAppPoolNumber(
-                e164 = "+88$local",
-                localNumber = local,
-                role = PoolNumberRole.EMPLOYEE_POOL,
-                label = "Employee Pool #$suffix",
-                assignedBranchId = branch
-            )
+    fun validateUrgentHotlineE164(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val cleaned = raw.trim().replace(Regex("[\\s\\-()]"), "")
+        return when {
+            BD_LOCAL_REGEX.matches(cleaned) -> "+880${cleaned.substring(1)}"
+            BD_NO_PLUS_REGEX.matches(cleaned) -> "+$cleaned"
+            E164_REGEX.matches(cleaned) -> cleaned
+            else -> null
         }
-        return list
     }
+
+    /**
+     * Validates that calling governance is enabled and carries a properly formatted
+     * server-delivered urgent hotline number when required.
+     */
+    fun isCallingConfigValid(policy: CallGovernancePolicy): Boolean {
+        return policy.callingEnabled && validateUrgentHotlineE164(policy.urgentHotlineE164) != null
+    }
+
+    /**
+     * WhatsApp pool lines must be loaded from authenticated server configuration.
+     * Returns an empty list by default so no owner phone numbers are bundled in the APK.
+     */
+    fun defaultWhatsAppPool(): List<WhatsAppPoolNumber> = emptyList()
 
     fun selectOutboundPoolNumber(
         pool: List<WhatsAppPoolNumber>,
@@ -64,7 +53,7 @@ object AloCallingEngine {
         preferredLocal: String? = null
     ): WhatsAppPoolNumber? {
         if (isUrgentAfterHours) {
-            pool.firstOrNull { it.localNumber == ALO_COO_URGENT_LOCAL && it.isConnected }?.let { return it }
+            pool.firstOrNull { it.role == PoolNumberRole.COO_URGENT_24_7 && it.isConnected }?.let { return it }
         }
         if (!preferredLocal.isNullOrBlank()) {
             pool.firstOrNull { it.localNumber == preferredLocal && it.isConnected }?.let { return it }
@@ -118,7 +107,7 @@ object AloCallingEngine {
      * 2. Prefer assigned counselor if AVAILABLE and matches callType
      * 3. Fallback to AVAILABLE counselor in the student's authorized branch
      * 4. Fallback to AVAILABLE central overflow counselor
-     * 5. Otherwise return Queued (with urgent COO 01805020101 hotline flag if after hours)
+     * 5. Otherwise return Queued (with server-delivered urgent hotline if configured and after hours)
      */
     fun routeStudentCall(
         student: StudentCallContext,
@@ -184,16 +173,19 @@ object AloCallingEngine {
                 (it.presence == CounselorPresence.IN_CALL || it.presence == CounselorPresence.BUSY)
         }.coerceAtLeast(1)
 
+        val validatedHotline = validateUrgentHotlineE164(policy.urgentHotlineE164)
         return RoutingDecision.Queued(
             branchId = student.branchId,
             queuePosition = queueDepth,
             estimatedWaitSeconds = if (isOpen) queueDepth * 90 else policy.maxQueueWaitSeconds,
             urgentAfterHours = !isOpen,
-            urgentHotlineNumber = ALO_COO_URGENT_LOCAL,
+            urgentHotlineNumber = validatedHotline,
             reason = if (isOpen) {
                 "All branch counselors busy; placed in callback/live queue."
+            } else if (validatedHotline != null) {
+                "Outside Asia/Dhaka office hours (Sat-Thu 10:00-18:00, Fri closed). Urgent line: $validatedHotline."
             } else {
-                "Outside Asia/Dhaka office hours (Sat-Thu 10:00-18:00, Fri closed). Urgent line: $ALO_COO_URGENT_LOCAL."
+                "Outside Asia/Dhaka office hours (Sat-Thu 10:00-18:00, Fri closed). Urgent hotline available after authenticated server sync."
             }
         )
     }

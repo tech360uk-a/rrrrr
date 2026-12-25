@@ -999,7 +999,6 @@ class GatewayRepository(
             primaryApiKey = primaryApiKey,
             secondaryApiKey = secondaryApiKey
         )
-        networkClient.updateBaseUrl(cleanUrl)
         logAudit(
             "SECURITY",
             AuditSeverity.INFO,
@@ -1059,7 +1058,7 @@ class GatewayRepository(
             .build()
 
         runCatching {
-            networkClient.httpClient.newCall(request).execute().use { res ->
+            networkClient.newCall(request).execute().use { res ->
                 val latencyMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
                 val code = res.code
                 val ok = res.isSuccessful
@@ -1204,6 +1203,25 @@ class GatewayRepository(
 
     suspend fun setPreferredSim(subscriptionId: Int) {
         prefsStore.updatePreferredSim(subscriptionId)
+    }
+
+    /**
+     * Stores or clears an encrypted manual SIM phone number override (MSISDN fallback)
+     * for carriers/devices where SubscriptionInfo does not expose line1Number (Section 31B #6).
+     * Plaintext phone numbers are never written to audit logs.
+     */
+    suspend fun saveManualSimNumber(subscriptionId: Int, rawPhone: String): OperationOutcome<String> {
+        val trimmed = rawPhone.trim()
+        if (trimmed.isEmpty()) {
+            prefsStore.saveManualSimNumber(subscriptionId, "")
+            logAudit("SIM", AuditSeverity.INFO, "Manual SIM number cleared", "subId=$subscriptionId, action=cleared")
+            return OperationOutcome.Success("", "Manual number cleared for SIM subId=$subscriptionId.")
+        }
+        val normalized = AloCallingEngine.validateUrgentHotlineE164(trimmed)
+            ?: return OperationOutcome.Failure("Enter a valid E.164 or Bangladesh mobile number (e.g. +8801XXXXXXXXX).")
+        prefsStore.saveManualSimNumber(subscriptionId, normalized)
+        logAudit("SIM", AuditSeverity.INFO, "Manual SIM number updated", "subId=$subscriptionId, action=updated")
+        return OperationOutcome.Success(normalized, "Saved encrypted manual number for SIM subId=$subscriptionId.")
     }
 
     suspend fun addWebhookEndpoint(

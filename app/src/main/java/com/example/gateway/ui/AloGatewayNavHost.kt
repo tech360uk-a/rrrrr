@@ -315,7 +315,8 @@ fun AloGatewayRoot(
                                 onUpdateLimit = viewModel::updateSimLimit,
                                 onSelectPreferredSim = viewModel::setPreferredSim,
                                 onOpenWebhooks = { navigateTo(ROUTE_WEBHOOKS) },
-                                onPushTelemetryNow = viewModel::pushSimTelemetryNow
+                                onPushTelemetryNow = viewModel::pushSimTelemetryNow,
+                                onSaveManualSimNumber = viewModel::saveManualSimNumber
                             )
                         }
                         composable(ROUTE_API_HUB) {

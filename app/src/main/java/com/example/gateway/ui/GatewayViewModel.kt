@@ -506,6 +506,15 @@ class GatewayViewModel(
         }
     }
 
+    fun saveManualSimNumber(subId: Int, rawPhone: String) {
+        viewModelScope.launch {
+            when (val res = repository.saveManualSimNumber(subId, rawPhone)) {
+                is OperationOutcome.Success -> setBanner(res.message, false)
+                is OperationOutcome.Failure -> setBanner(res.message, true)
+            }
+        }
+    }
+
     fun toggleLocalHttpServer(enabled: Boolean, port: Int) {
         viewModelScope.launch {
             when (val res = repository.toggleLocalHttpServer(enabled, port)) {

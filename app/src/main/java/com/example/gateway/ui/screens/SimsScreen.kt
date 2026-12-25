@@ -10,11 +10,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CellTower
@@ -34,11 +36,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -47,6 +54,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.gateway.ui.GatewayUiState
 import com.example.gateway.ui.components.SectionTitle
@@ -70,6 +78,7 @@ fun SimsScreen(
     onSelectPreferredSim: (subId: Int) -> Unit,
     onOpenWebhooks: () -> Unit = {},
     onPushTelemetryNow: () -> Unit = {},
+    onSaveManualSimNumber: (subId: Int, phone: String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val liveSims = state.telemetry?.sims.orEmpty()
@@ -495,6 +504,53 @@ fun SimsScreen(
                                 onClick = { onSelectPreferredSim(sim.subscriptionId) },
                                 label = { Text(if (isPreferred) "Preferred SIM" else "Set Preferred") }
                             )
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
+
+                        // Encrypted Manual SIM Phone Number Fallback (Section 31B #6)
+                        val savedManualNumber = state.config.manualSimNumbers[sim.subscriptionId].orEmpty()
+                        var manualInput by remember(sim.subscriptionId, savedManualNumber) {
+                            mutableStateOf(savedManualNumber)
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = if (savedManualNumber.isNotBlank()) {
+                                    "Manual SIM number (encrypted): $savedManualNumber"
+                                } else {
+                                    "Manual SIM number fallback (optional, encrypted)"
+                                },
+                                style = MonoLabelStyle,
+                                color = if (savedManualNumber.isNotBlank()) {
+                                    EmeraldSignal
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = manualInput,
+                                    onValueChange = { manualInput = it },
+                                    label = { Text("E.164 e.g. +8801XXXXXXXXX") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("sim_manual_phone_input_${sim.subscriptionId}")
+                                )
+                                Button(
+                                    onClick = { onSaveManualSimNumber(sim.subscriptionId, manualInput) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("sim_manual_phone_save_${sim.subscriptionId}")
+                                ) {
+                                    Text(if (manualInput.isBlank() && savedManualNumber.isNotBlank()) "Clear" else "Save")
+                                }
+                            }
                         }
                     }
                 }

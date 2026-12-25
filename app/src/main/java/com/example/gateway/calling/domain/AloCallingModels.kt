@@ -118,7 +118,8 @@ data class CallGovernancePolicy(
     val dhakaOpenHour: Int = 10,
     val dhakaCloseHour: Int = 18,
     val fridayClosed: Boolean = true,
-    val requireOwnerApprovalForSensitiveChanges: Boolean = true
+    val requireOwnerApprovalForSensitiveChanges: Boolean = true,
+    val urgentHotlineE164: String? = null
 )
 
 data class CallQualitySnapshot(
@@ -141,7 +142,7 @@ sealed class RoutingDecision {
         val queuePosition: Int,
         val estimatedWaitSeconds: Int,
         val urgentAfterHours: Boolean,
-        val urgentHotlineNumber: String,
+        val urgentHotlineNumber: String? = null,
         val reason: String
     ) : RoutingDecision()
 

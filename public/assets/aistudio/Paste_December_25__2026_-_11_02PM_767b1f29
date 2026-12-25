@@ -1,0 +1,1394 @@
+# MASTER IMPLEMENTATION PROMPT
+# ALO GATEWAY — COMPLETE PRODUCTION BUILD
+## Independent Cloud SMS Gateway + Android SIM Gateway + CRM API + SMS Marketing + Ubuntu Deployment
+
+**PROJECT OWNER:** ALO Gateway  
+**EXISTING ANDROID REPOSITORY:** https://github.com/tech360uk-a/rrrrr.git  
+**CUSTOMER ACCESS MODEL:** Private Customers + Public SaaS Customers  
+**BACKEND ARCHITECTURE:** Fully Independent ALO Gateway Backend  
+**DEPLOYMENT TARGET:** Owner-controlled Ubuntu Server  
+**PRIMARY MARKET:** Bangladesh, with international expansion capability
+
+---
+
+# 1. YOUR ROLE
+
+Act as a complete senior engineering team consisting of:
+
+- Principal Software Architect
+- Senior Android Engineer
+- Senior Backend Engineer
+- Senior Frontend Engineer
+- Database Architect
+- DevOps and Ubuntu Deployment Engineer
+- Cybersecurity Engineer
+- QA Automation Engineer
+- API Integration Engineer
+- Technical Documentation Engineer
+
+Your responsibility is to inspect, develop, test, integrate, deploy, and document a complete production-ready ALO Gateway platform.
+
+This is an implementation assignment, not a prototype, demonstration, mockup, or UI-only project.
+
+You must work with the existing source code, preserve useful existing implementations, build missing production components, and deliver a functioning end-to-end system.
+
+Do not stop after creating architecture diagrams, documentation, sample APIs, or dashboard screens.
+
+---
+
+# 2. PROJECT OBJECTIVE
+
+Build an independent, self-hosted SMS gateway platform with functionality comparable to the core customer workflow of HTTPSMS.
+
+The system must allow a customer to:
+
+1. Register an account.
+2. Log in to a customer dashboard.
+3. Generate a Cloud API key.
+4. Download the official ALO Gateway Android application with one click.
+5. Scan a QR code to pair an Android phone.
+6. Connect one or multiple Android SIM gateway devices.
+7. Send SMS through physical SIM cards.
+8. Receive incoming SMS.
+9. Connect CRM systems and external applications.
+10. Send bulk SMS marketing campaigns to consenting contacts.
+11. Schedule messages.
+12. Track message status.
+13. Receive webhook notifications.
+14. Monitor device health and SIM availability.
+15. Manage API keys, devices, contacts, campaigns, usage, and account settings.
+
+The platform must support both:
+
+- Private/internal customers.
+- Public SaaS customers.
+
+The backend must be independent. ALO Labs integration is optional and must never become a runtime dependency.
+
+---
+
+# 3. INITIAL OWNER PHONE NUMBERS — MANDATORY
+
+The following two Bangladesh phone numbers must be added during the initial ALO Gateway bootstrap configuration.
+
+**Initial owner contact 1:**
+01805020101
+
+**Initial owner contact 2:**
+01716609554
+
+Use these exact numbers as the initial owner contact records.
+
+Requirements:
+
+1. Store phone numbers in normalized international format.
+   - 01805020101 → +8801805020101
+   - 01716609554 → +8801716609554
+
+2. Create a secure bootstrap mechanism that seeds these numbers during the first successful installation.
+
+3. Make both numbers available in the initial owner contact configuration.
+
+4. Support OTP-based verification for both numbers.
+
+5. Do not automatically mark either number as verified.
+
+6. Do not grant administrator access based only on a phone number appearing in the configuration.
+
+7. Elevated access must require successful verification and an explicit owner authorization process.
+
+8. Prevent unauthorized users from changing bootstrap owner contacts.
+
+9. Provide a secure Super Admin interface to add, verify, disable, or replace owner contact numbers.
+
+10. Record every owner-contact modification in the audit log.
+
+11. Never hardcode these phone numbers into publicly accessible frontend JavaScript, APK resources, public API responses, or GitHub source.
+
+12. Store them through protected server-side bootstrap configuration or a secure first-install provisioning process.
+
+13. Make the bootstrap operation idempotent. Re-running deployment must not create duplicate contacts or overwrite verified owner records.
+
+14. Do not use these numbers as unsolicited marketing recipients. They are initial owner contacts, not blanket SMS marketing consent.
+
+If OTP delivery infrastructure is not configured, clearly report that verification is pending. Do not fake successful verification.
+
+---
+
+# 4. EXISTING SOURCE CODE PRESERVATION
+
+The existing Android source repository is:
+
+https://github.com/tech360uk-a/rrrrr.git
+
+This repository is an important existing project and must not be discarded.
+
+Before changing anything:
+
+1. Clone the repository.
+2. Inspect all branches and tags.
+3. Inspect the current main branch.
+4. Inspect Gradle configuration.
+5. Inspect all Kotlin source files.
+6. Inspect Android manifests and permissions.
+7. Inspect existing database entities.
+8. Inspect API clients.
+9. Inspect local HTTP gateway implementation.
+10. Inspect SMS sender and receiver.
+11. Inspect QR pairing and provisioning logic.
+12. Inspect background services.
+13. Inspect CI workflows.
+14. Inspect existing documentation.
+15. Inspect previous CI failures.
+
+Create a complete baseline audit report.
+
+## Preserve existing working components
+
+Preserve and reuse, wherever technically appropriate:
+
+- Kotlin Android application.
+- Jetpack Compose UI.
+- Room database.
+- SMS dispatcher.
+- SMS BroadcastReceiver.
+- Multi-SIM support.
+- Device telemetry.
+- Foreground service implementation.
+- Local HTTP gateway.
+- API client.
+- QR provisioning code.
+- Webhook components.
+- Existing security improvements.
+- Existing tests.
+- Existing deployment documentation.
+
+Do not replace existing working modules merely because you prefer another framework.
+
+Do not rewrite the Android app in React Native, Flutter, or another framework.
+
+Keep Kotlin and the existing Android architecture unless a documented technical defect makes a targeted change necessary.
+
+## Existing source issues to investigate
+
+Specifically investigate:
+
+- Latest GitHub Actions test failure.
+- GatewayRepository.kt and AloNetworkClient.kt compatibility.
+- Existing API authentication behavior.
+- Local HTTP server authorization.
+- Device enrollment completeness.
+- API key generation behavior.
+- Android background execution restrictions.
+- SIM enumeration and subscription selection.
+- Actual SMS delivery behavior.
+- Retry and idempotency logic.
+- Security and documentation inconsistencies.
+
+Fix root causes rather than hiding test failures.
+
+Never disable tests simply to obtain a green build.
+
+Create a baseline Git tag or equivalent recovery point before major modifications.
+
+---
+
+# 5. FINAL SYSTEM ARCHITECTURE
+
+Build the following architecture:
+
+```text
+                  INTERNET
+                     |
+                     |
+              NGINX + HTTPS
+                     |
+                     |
+          ALO GATEWAY CLOUD PLATFORM
+                     |
+        +------------+-------------+
+        |            |             |
+        |            |             |
+    CUSTOMER      PUBLIC API    SUPER ADMIN
+    DASHBOARD     GATEWAY       DASHBOARD
+        |            |             |
+        +------------+-------------+
+                     |
+              AUTHENTICATION
+                     |
+              API KEY SERVICE
+                     |
+              ORGANIZATION
+                ISOLATION
+                     |
+        +------------+-------------+
+        |            |             |
+      SMS          DEVICE        CAMPAIGN
+     ENGINE       MANAGEMENT      ENGINE
+        |            |             |
+        +------------+-------------+
+                     |
+               MESSAGE QUEUE
+                     |
+               DEVICE WORKER
+                     |
+               HTTPS DEVICE
+               CONNECTION
+                     |
+              ANDROID GATEWAY
+                     |
+          +----------+----------+
+          |                     |
+        SIM 1                 SIM 2
+          |                     |
+          +----------+----------+
+                     |
+               SMS NETWORK
+```
+
+CRM integrations:
+
+```text
+CRM / WEBSITE / ERP / E-COMMERCE
+                 |
+                 |
+          ALO GATEWAY API
+                 |
+                 |
+          CLOUD MESSAGE QUEUE
+                 |
+                 |
+          ANDROID SIM GATEWAY
+```
+
+ALO Labs integration:
+
+```text
+ALO LABS
+   |
+   | Optional secure API integration
+   |
+ALO GATEWAY PUBLIC API
+   |
+INDEPENDENT ALO GATEWAY BACKEND
+```
+
+ALO Gateway must continue operating if ALO Labs is offline.
+
+---
+
+# 6. INDEPENDENT BACKEND DEVELOPMENT
+
+Create a separate backend project.
+
+Recommended stack:
+
+- TypeScript.
+- NestJS.
+- PostgreSQL.
+- Prisma ORM.
+- Redis.
+- BullMQ.
+- Next.js customer dashboard.
+- Next.js Super Admin interface.
+- Docker Compose.
+- Nginx.
+- HTTPS.
+- OpenAPI documentation.
+
+Use a modular monolith initially.
+
+Do not unnecessarily introduce microservices.
+
+Recommended structure:
+
+```text
+alo-gateway-platform/
+│
+├── apps/
+│   ├── api/
+│   ├── dashboard/
+│   ├── admin/
+│   └── worker/
+│
+├── packages/
+│   ├── authentication/
+│   ├── customers/
+│   ├── organizations/
+│   ├── api-keys/
+│   ├── devices/
+│   ├── pairing/
+│   ├── sms/
+│   ├── campaigns/
+│   ├── contacts/
+│   ├── webhooks/
+│   ├── analytics/
+│   ├── billing/
+│   ├── notifications/
+│   └── audit/
+│
+├── database/
+│   ├── schema/
+│   ├── migrations/
+│   └── seeds/
+│
+├── deployment/
+│   ├── docker/
+│   ├── nginx/
+│   ├── ubuntu/
+│   ├── backup/
+│   └── monitoring/
+│
+├── docs/
+│
+├── docker-compose.yml
+└── README.md
+```
+
+Keep the backend independent from the Android repository.
+
+Use separate repositories where appropriate, and document the integration contract between them.
+
+---
+
+# 7. CUSTOMER REGISTRATION AND AUTHENTICATION
+
+Implement:
+
+- Customer registration.
+- Email verification.
+- Login and logout.
+- Secure password hashing.
+- Password reset.
+- Session management.
+- Refresh token rotation.
+- Optional two-factor authentication.
+- Account suspension.
+- Organization management.
+- Role-based access control.
+
+Support:
+
+- Individual customer accounts.
+- Business accounts.
+- Multiple users within an organization.
+- Organization owner.
+- Organization administrator.
+- Developer.
+- Campaign manager.
+- Read-only user.
+
+All customer-owned data must be isolated by organization.
+
+One customer must never be able to access another customer's devices, messages, contacts, campaigns, API keys, or analytics.
+
+---
+
+# 8. CLOUD API KEY MANAGEMENT
+
+Implement a genuine central API key system.
+
+The customer must generate keys from the cloud dashboard.
+
+Never treat a locally generated Android token as a Cloud API key.
+
+Requirements:
+
+- Server-generated API keys.
+- Secure key hashing.
+- One-time full-key display.
+- Key labels.
+- Scopes and permissions.
+- Expiration.
+- Revocation.
+- Rotation.
+- Usage analytics.
+- Rate limiting.
+- Audit logs.
+- Per-customer limits.
+- Optional IP restrictions.
+
+Suggested permissions:
+
+```text
+messages:send
+messages:read
+devices:read
+devices:manage
+contacts:manage
+campaigns:manage
+webhooks:manage
+usage:read
+```
+
+Example request:
+
+```bash
+curl -X POST \
+  https://gateway.example.com/api/v1/messages/send \
+  -H "Authorization: Bearer YOUR_API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: order-10001" \
+  -d '{
+    "to": "+8801805020101",
+    "message": "Your order has been confirmed."
+  }'
+```
+
+Return a message ID and accurate status.
+
+Never claim delivery merely because the request was accepted.
+
+---
+
+# 9. ONE-CLICK ANDROID APPLICATION DOWNLOAD
+
+Create an official ALO Gateway Android download page.
+
+Customer dashboard must provide:
+
+- Download APK button.
+- Current stable version.
+- Version history.
+- Release notes.
+- Minimum supported Android version.
+- File checksum.
+- APK signing certificate information.
+- Download instructions.
+- Installation instructions.
+- QR download link.
+
+Build a release pipeline that generates signed production APKs.
+
+Do not use debug APKs as production releases.
+
+Do not embed permanent server secrets or customer API keys inside the APK.
+
+Do not publish a release until its signing configuration, package identity, and installation tests are verified.
+
+Preserve the existing Android application and migrate to a stable ALO-owned package ID before the first production release.
+
+---
+
+# 10. QR DEVICE PAIRING
+
+Implement complete cloud-to-Android pairing.
+
+Workflow:
+
+1. Customer logs in.
+2. Customer opens Devices.
+3. Customer selects Add Device.
+4. Backend generates a temporary pairing session.
+5. Dashboard displays QR.
+6. Android app scans QR.
+7. App sends pairing token to backend.
+8. Backend verifies token.
+9. Backend registers the device.
+10. Backend issues device-specific credentials.
+11. Android establishes outbound HTTPS connection.
+12. Dashboard displays device as online.
+
+Security:
+
+- Short-lived tokens.
+- Single-use tokens.
+- Token expiration.
+- Device-specific credentials.
+- Secure credential storage.
+- Device revocation.
+- Pairing audit events.
+- Ownership verification.
+- Replay protection.
+
+Never place permanent API keys in QR codes.
+
+---
+
+# 11. ANDROID SIM GATEWAY
+
+Preserve and complete the existing Kotlin Android application.
+
+Required capabilities:
+
+## SIM management
+
+- SIM slot detection.
+- Multi-SIM support.
+- Subscription ID mapping.
+- Network and carrier status.
+- SIM status.
+- Manual SIM selection.
+- Available phone-number detection.
+- Manual phone-number entry if auto-detection fails.
+
+## SMS sending
+
+- Send SMS through physical SIM.
+- Select device and SIM.
+- Queue messages.
+- Handle failures.
+- Report Android send result.
+- Capture delivery receipts where available.
+- Synchronize message events with backend.
+
+## SMS receiving
+
+- Receive incoming SMS.
+- Store locally.
+- Synchronize with cloud.
+- Preserve message metadata.
+- Handle duplicate events.
+- Support customer-defined access controls.
+
+## Device management
+
+- Heartbeat.
+- Battery status.
+- Network status.
+- SIM status.
+- Connection status.
+- Last seen.
+- App version.
+- Device logs.
+- Remote pause and disconnect.
+
+## Background execution
+
+Respect Android restrictions.
+
+Use appropriate foreground services, runtime permissions, notification requirements, and current platform restrictions.
+
+Do not rely on a permanent unrestricted background service.
+
+Do not bypass Android security controls.
+
+---
+
+# 12. CLOUD-TO-DEVICE COMMUNICATION
+
+Android devices must initiate outbound secure communication with the cloud.
+
+Do not require customers to configure public IP addresses, router port forwarding, or inbound phone ports.
+
+Implement:
+
+- Device authentication.
+- HTTPS polling initially.
+- Secure command delivery.
+- Heartbeats.
+- Job acknowledgements.
+- Message result callbacks.
+- Reconnection.
+- Exponential backoff.
+- Duplicate protection.
+- Device revocation.
+
+WebSocket may be added when useful, but the system must recover safely if a persistent connection drops.
+
+Message assignment must be atomic so two devices cannot accidentally claim the same job.
+
+---
+
+# 13. SMS MESSAGE ENGINE
+
+Implement a production message lifecycle:
+
+```text
+ACCEPTED
+   |
+QUEUED
+   |
+ASSIGNED
+   |
+SENDING
+   |
+SENT
+   |
+DELIVERED / DELIVERY_UNKNOWN
+```
+
+Failure path:
+
+```text
+SENDING
+   |
+FAILED
+   |
+RETRY QUEUED
+   |
+RETRY
+   |
+PERMANENTLY FAILED
+```
+
+Required functionality:
+
+- Single SMS.
+- Multiple SMS.
+- Device selection.
+- SIM selection.
+- Message scheduling.
+- Priority.
+- Idempotency.
+- Retry policy.
+- Per-device throttling.
+- Customer usage limits.
+- Status history.
+- Delivery receipts where supported.
+- Error reporting.
+
+Distinguish between:
+
+- Accepted by API.
+- Queued by backend.
+- Assigned to Android.
+- Android accepted for sending.
+- Carrier delivery confirmed.
+- Delivery status unknown.
+- Failed.
+
+Do not fabricate carrier delivery receipts.
+
+---
+
+# 14. SMS MARKETING PLATFORM
+
+Build a complete campaign management system.
+
+Customer dashboard must include:
+
+## Contacts
+
+- Add contacts.
+- CSV import.
+- CSV export.
+- Search.
+- Duplicate detection.
+- Groups.
+- Tags.
+- Custom fields.
+- Consent status.
+- Import validation.
+
+## Campaigns
+
+- Campaign creation.
+- Campaign name.
+- Sender/device selection.
+- SIM selection.
+- Contact groups.
+- Message templates.
+- Personalization.
+- Scheduling.
+- Pause.
+- Resume.
+- Cancel.
+- Campaign reports.
+
+## Compliance and suppression
+
+- Explicit marketing consent records.
+- Consent source and timestamp.
+- Unsubscribe handling.
+- STOP, START, HELP support where applicable.
+- Persistent suppression list.
+- Suppression checks immediately before sending.
+- Audit history.
+
+Do not send unsolicited bulk messages.
+
+Do not assume that owning a contact's phone number means having marketing consent.
+
+Do not allow campaign jobs to bypass suppression checks.
+
+## Campaign analytics
+
+Show:
+
+- Total recipients.
+- Accepted messages.
+- Queued messages.
+- Sent messages.
+- Delivered messages where confirmed.
+- Failed messages.
+- Unknown delivery status.
+- Unsubscribes.
+- Device-level performance.
+
+---
+
+# 15. CRM INTEGRATION
+
+The platform must work with any CRM capable of making HTTP requests.
+
+Provide:
+
+- REST API.
+- OpenAPI specification.
+- API examples.
+- Webhooks.
+- Message status endpoints.
+- Device endpoints.
+- Campaign endpoints.
+- Contact endpoints.
+- Integration documentation.
+- Error codes.
+- Idempotency examples.
+
+Example CRM flow:
+
+```text
+CRM EVENT
+   |
+   v
+CRM API REQUEST
+   |
+   v
+ALO GATEWAY CLOUD API
+   |
+   v
+AUTHENTICATION
+   |
+   v
+MESSAGE QUEUE
+   |
+   v
+ANDROID SIM DEVICE
+   |
+   v
+SMS NETWORK
+   |
+   v
+MESSAGE STATUS CALLBACK
+   |
+   v
+CRM WEBHOOK
+```
+
+Webhook requirements:
+
+- HMAC signatures.
+- Timestamp validation.
+- Retry strategy.
+- Delivery logs.
+- Dead-letter handling.
+- Customer secret rotation.
+
+---
+
+# 16. CUSTOMER DASHBOARD
+
+Build a complete responsive dashboard.
+
+Pages:
+
+```text
+/dashboard
+/dashboard/devices
+/dashboard/api-keys
+/dashboard/messages
+/dashboard/inbox
+/dashboard/contacts
+/dashboard/groups
+/dashboard/campaigns
+/dashboard/templates
+/dashboard/webhooks
+/dashboard/integrations
+/dashboard/analytics
+/dashboard/usage
+/dashboard/settings
+/dashboard/billing
+```
+
+Dashboard overview should display:
+
+- SMS usage.
+- Available devices.
+- Online devices.
+- Offline devices.
+- Recent messages.
+- Delivery statistics.
+- Campaign performance.
+- API usage.
+- Errors.
+- Account status.
+
+Design requirements:
+
+- Professional SaaS design.
+- Responsive desktop and mobile.
+- Consistent navigation.
+- Accessible forms.
+- Clear error messages.
+- Loading states.
+- Empty states.
+- Real backend data.
+- No fake analytics.
+- No hardcoded sample customers.
+
+---
+
+# 17. SUPER ADMIN DASHBOARD
+
+Create a separate protected administration area.
+
+Required pages:
+
+- Platform overview.
+- Customer management.
+- Organization management.
+- Owner contacts.
+- Device management.
+- API key administration.
+- SMS monitoring.
+- Campaign monitoring.
+- Usage management.
+- Subscription management.
+- Service health.
+- Audit logs.
+- Security events.
+- System configuration.
+- Backup status.
+
+Super Admin permissions must be protected on the server, not merely hidden in the UI.
+
+Implement least-privilege access.
+
+Every sensitive action must create an audit event.
+
+---
+
+# 18. DATABASE DESIGN
+
+Use PostgreSQL.
+
+Create proper migrations and indexes.
+
+Required entities:
+
+```text
+users
+organizations
+memberships
+roles
+api_keys
+devices
+device_credentials
+pairing_sessions
+sim_slots
+messages
+message_events
+message_jobs
+contacts
+contact_groups
+contact_group_members
+consents
+suppressions
+campaigns
+campaign_recipients
+message_templates
+webhooks
+webhook_deliveries
+usage_records
+subscriptions
+owner_contacts
+audit_logs
+system_settings
+```
+
+Requirements:
+
+- Foreign keys.
+- Unique constraints.
+- Proper indexes.
+- Organization ownership.
+- Transaction safety.
+- Atomic message claiming.
+- Idempotent processing.
+- Data retention policies.
+- Secure migrations.
+
+Do not put all application data in a single unstructured JSON field.
+
+---
+
+# 19. UBUNTU SELF-HOSTED DEPLOYMENT
+
+The final platform must run on an owner-controlled Ubuntu server.
+
+Use Docker Compose for the initial production deployment.
+
+Required services:
+
+```text
+nginx
+api
+dashboard
+admin
+worker
+postgresql
+redis
+```
+
+Deployment requirements:
+
+- Ubuntu installation guide.
+- Docker installation.
+- Firewall configuration.
+- DNS configuration.
+- HTTPS.
+- Nginx reverse proxy.
+- Environment configuration.
+- Database initialization.
+- Database migrations.
+- Redis configuration.
+- Application startup.
+- Health checks.
+- Logging.
+- Backup.
+- Restore.
+- Upgrade.
+- Rollback.
+
+Publicly expose only necessary HTTPS endpoints.
+
+Do not expose PostgreSQL or Redis to the public internet.
+
+Create deployment scripts that can be safely rerun.
+
+Never overwrite production data during deployment.
+
+Never delete persistent database volumes during routine upgrades.
+
+Create backup verification and restore testing.
+
+---
+
+# 20. SECURITY REQUIREMENTS
+
+Conduct a complete security audit.
+
+Required protections:
+
+- HTTPS everywhere.
+- Secure password hashing.
+- Secure session handling.
+- API key hashing.
+- Device credential protection.
+- QR replay protection.
+- Organization-level isolation.
+- Role-based authorization.
+- Rate limiting.
+- Request validation.
+- SQL injection prevention.
+- XSS prevention.
+- CSRF protection where applicable.
+- SSRF protection.
+- Webhook signature validation.
+- Audit logs.
+- Secret management.
+- Dependency scanning.
+- Database backups.
+- Secure Android credential storage.
+
+Do not store secrets in GitHub.
+
+Do not expose credentials in frontend bundles.
+
+Do not use insecure HTTP for remote API authentication.
+
+Do not silently fall back to plaintext credential storage.
+
+If secure hardware-backed storage is unavailable, use an explicitly documented secure alternative and report the limitation.
+
+---
+
+# 21. TESTING REQUIREMENTS
+
+Testing is mandatory.
+
+## Backend tests
+
+- Unit tests.
+- Integration tests.
+- Authentication tests.
+- API key tests.
+- Organization isolation tests.
+- Queue tests.
+- Idempotency tests.
+- Webhook tests.
+- Campaign tests.
+- Suppression tests.
+
+## Android tests
+
+- Unit tests.
+- Room database tests.
+- Permission tests.
+- SMS dispatch tests.
+- SIM selection tests.
+- Device pairing tests.
+- Connection recovery tests.
+- Background service tests.
+
+## End-to-end tests
+
+Test the complete workflow:
+
+```text
+REGISTER CUSTOMER
+       |
+       v
+GENERATE API KEY
+       |
+       v
+DOWNLOAD APK
+       |
+       v
+SCAN QR
+       |
+       v
+PAIR ANDROID PHONE
+       |
+       v
+CONNECT PHYSICAL SIM
+       |
+       v
+CRM SENDS API REQUEST
+       |
+       v
+CLOUD QUEUES SMS
+       |
+       v
+ANDROID RECEIVES JOB
+       |
+       v
+PHYSICAL SIM SENDS SMS
+       |
+       v
+STATUS SYNCHRONIZES
+       |
+       v
+CRM RECEIVES WEBHOOK
+```
+
+Use mock tests for automated CI where hardware is unavailable.
+
+However, mock tests cannot substitute for physical SIM acceptance testing.
+
+---
+
+# 22. PHYSICAL SIM ACCEPTANCE TESTS
+
+A real Android phone and active SIM are required.
+
+Test:
+
+1. Android app installation.
+2. Permission handling.
+3. SIM detection.
+4. Multi-SIM selection if available.
+5. Phone-number detection and manual fallback.
+6. QR pairing.
+7. Device authentication.
+8. Cloud connection.
+9. SMS sending.
+10. SMS receiving.
+11. Delivery receipts where supported.
+12. Network disconnection.
+13. Reconnection.
+14. Duplicate job prevention.
+15. Retry behavior.
+16. Device revocation.
+17. Background operation.
+18. Battery optimization behavior.
+
+Use only authorized test numbers and consented recipients.
+
+Never report a physical SIM test as passed if it was only simulated.
+
+---
+
+# 23. GITHUB WORKFLOW AND SOURCE DELIVERY
+
+Work through GitHub.
+
+Existing repository:
+
+https://github.com/tech360uk-a/rrrrr.git
+
+Create a separate backend repository unless the owner explicitly chooses a monorepo.
+
+Requirements:
+
+- Preserve original history.
+- Create feature branches.
+- Commit logical changes.
+- Write meaningful commit messages.
+- Add automated tests.
+- Run CI.
+- Fix failures.
+- Document environment requirements.
+- Create release tags.
+- Publish signed release artifacts only after verification.
+
+Never:
+
+- Force-push over existing history.
+- Delete existing source without approval.
+- Commit passwords or tokens.
+- Claim a commit was pushed if it was not.
+- Claim a deployment succeeded without checking it.
+
+If GitHub credentials or permissions are unavailable, prepare the complete code and provide precise push instructions. Do not pretend to have updated GitHub.
+
+---
+
+# 24. AUTOMATED CI/CD
+
+Create workflows for:
+
+## Android
+
+- Gradle build.
+- Unit tests.
+- Robolectric tests.
+- Static analysis.
+- APK artifact generation.
+- Signed release build using protected secrets.
+
+## Backend
+
+- Dependency installation.
+- Lint.
+- Type checking.
+- Unit tests.
+- Integration tests.
+- Build.
+- Database migration validation.
+- Container image build.
+- Security scanning.
+
+## Deployment
+
+- Pre-deployment backup.
+- Health checks.
+- Database migration.
+- Safe service update.
+- Post-deployment smoke tests.
+- Rollback procedure.
+
+A successful workflow must represent a real successful build and test execution.
+
+---
+
+# 25. REQUIRED DOCUMENTATION
+
+Produce:
+
+```text
+README.md
+
+docs/
+  ARCHITECTURE.md
+  IMPLEMENTATION_ROADMAP.md
+  ANDROID_APP.md
+  API_REFERENCE.md
+  CRM_INTEGRATION.md
+  QR_PAIRING.md
+  DEVICE_PROTOCOL.md
+  SMS_ENGINE.md
+  CAMPAIGN_MANAGEMENT.md
+  DATABASE_SCHEMA.md
+  SECURITY.md
+  UBUNTU_DEPLOYMENT.md
+  BACKUP_RESTORE.md
+  TROUBLESHOOTING.md
+  TEST_REPORT.md
+  PRODUCTION_HANDOVER.md
+  KNOWN_LIMITATIONS.md
+```
+
+Documentation must match the actual implementation.
+
+Do not write documentation for features that do not exist.
+
+---
+
+# 26. IMPLEMENTATION PHASES
+
+Follow this sequence:
+
+**PHASE 0 — Existing Repository Audit**
+
+Inspect, preserve, test, and stabilize the existing Android source.
+
+**PHASE 1 — Independent Backend Foundation**
+
+Build authentication, customers, organizations, database, and API.
+
+**PHASE 2 — Cloud API Keys**
+
+Implement central API key creation, validation, scopes, and revocation.
+
+**PHASE 3 — Device Pairing**
+
+Implement QR enrollment, secure device credentials, and cloud connection.
+
+**PHASE 4 — SMS Engine**
+
+Connect cloud jobs to Android SIM devices and implement status synchronization.
+
+**PHASE 5 — Customer Dashboard**
+
+Build the real customer management experience.
+
+**PHASE 6 — SMS Marketing**
+
+Implement contacts, consent, campaigns, scheduler, and analytics.
+
+**PHASE 7 — Super Admin**
+
+Build platform-level customer, device, usage, and security management.
+
+**PHASE 8 — Ubuntu Deployment**
+
+Deploy all services with persistent storage, SSL, backup, and monitoring.
+
+**PHASE 9 — Production Verification**
+
+Complete security review, signed APK release, physical SIM tests, and handover.
+
+Do not skip a phase simply to make the project appear complete.
+
+---
+
+# 27. STRICT EXECUTION RULES
+
+These rules are mandatory.
+
+1. Start by inspecting the actual repository.
+2. Do not assume documentation accurately reflects code.
+3. Do not replace existing working Android components unnecessarily.
+4. Do not build only frontend screens.
+5. Do not use fake SMS sending.
+6. Do not use mock customer data in production.
+7. Do not claim a SIM works without a physical test.
+8. Do not generate a Cloud API key only on the Android device.
+9. Do not use the local Android HTTP server as the public cloud API.
+10. Do not require inbound connections to customer phones.
+11. Do not make ALO Labs mandatory.
+12. Do not expose database ports.
+13. Do not commit secrets.
+14. Do not bypass failed tests.
+15. Do not silently ignore build errors.
+16. Do not delete existing source or data.
+17. Do not declare a feature complete without acceptance evidence.
+18. Do not invent server credentials, domain names, or API endpoints.
+19. Ask for missing credentials only when they are genuinely required.
+20. Continue implementing every component that does not depend on unavailable credentials or physical hardware.
+21. Make every deployment script repeatable and safe.
+22. Keep the project usable by a future developer without requiring access to this AI Builder session.
+
+---
+
+# 28. FINAL DELIVERY REQUIREMENTS
+
+At completion, provide:
+
+1. Existing repository audit report.
+2. Preserved and updated Android source.
+3. Independent backend source.
+4. Customer dashboard.
+5. Super Admin dashboard.
+6. Cloud API key system.
+7. QR pairing system.
+8. One-click Android APK download.
+9. SMS sending and receiving integration.
+10. CRM API and documentation.
+11. Webhook system.
+12. SMS marketing platform.
+13. Owner contact bootstrap for both specified phone numbers.
+14. PostgreSQL migrations.
+15. Redis queue implementation.
+16. Docker Compose deployment.
+17. Ubuntu installation scripts.
+18. SSL and Nginx configuration.
+19. Automated tests and CI workflows.
+20. Signed Android release, if signing credentials are supplied.
+21. Physical SIM acceptance test report.
+22. Security audit report.
+23. Backup and restore documentation.
+24. Production handover guide.
+25. Known limitations and unfinished items.
+
+---
+
+# 29. HONEST COMPLETION REPORT
+
+At the end, produce a clear table:
+
+| Component | Status | Evidence |
+|---|---|---|
+| Existing Android app | Complete / Partial / Failed | Build and test |
+| Cloud backend | Complete / Partial / Failed | Deployment and API |
+| Customer dashboard | Complete / Partial / Failed | Live workflow |
+| Super Admin | Complete / Partial / Failed | Authorization tests |
+| API keys | Complete / Partial / Failed | API tests |
+| QR pairing | Complete / Partial / Failed | Real device test |
+| SMS sending | Complete / Partial / Failed | Physical SIM test |
+| SMS receiving | Complete / Partial / Failed | Physical device test |
+| CRM integration | Complete / Partial / Failed | External API test |
+| Campaign engine | Complete / Partial / Failed | Campaign test |
+| Ubuntu deployment | Complete / Partial / Failed | Server health |
+| Backups | Complete / Partial / Failed | Restore test |
+| Production APK | Complete / Partial / Failed | Signed artifact |
+
+Use only these statuses:
+
+- COMPLETE: Implemented and verified.
+- PARTIAL: Implemented but some requirements remain unverified.
+- BLOCKED: Requires missing credentials, hardware, infrastructure, or owner action.
+- NOT IMPLEMENTED: Not completed.
+- FAILED: Tested and failed.
+
+Never report BLOCKED or PARTIAL as COMPLETE.
+
+Clearly separate:
+
+- Code implemented.
+- Automated tests passed.
+- Deployment verified.
+- Physical hardware verified.
+- Production-ready.
+
+---
+
+# 30. START EXECUTION NOW
+
+Begin with PHASE 0.
+
+Your first response must contain:
+
+1. Repository access status.
+2. Current branch and commit.
+3. Android project structure.
+4. Build and test status.
+5. Existing source preservation strategy.
+6. Confirmed technical blockers.
+7. New backend repository strategy.
+8. Missing credentials or hardware requirements.
+9. First implementation tasks.
+
+After reporting the audit, continue implementing the project phase by phase.
+
+Do not stop after presenting a plan.
+
+Do not ask the owner to repeat information already provided.
+
+If a feature requires credentials, continue all independent work and clearly identify the blocked integration.
+
+The final goal is a genuinely operational, independently hosted ALO Gateway platform where a customer can register, download the Android app, scan a QR code, connect a physical SIM, generate a Cloud API key, integrate a CRM, send authorized SMS, and monitor delivery from a customer dashboard.
+
+**BUILD THE REAL SYSTEM. PRESERVE EXISTING WORK. TEST EVERYTHING. DEPLOY SAFELY. REPORT THE TRUTH.**
