@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.HealthAndSafety
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Queue
@@ -89,6 +90,7 @@ fun OverviewScreen(
     onOpenDispatchConsole: () -> Unit = {},
     onOpenDeliveryReports: () -> Unit = {},
     onOpenWebhooks: () -> Unit = {},
+    onOpenApiKeys: () -> Unit = {},
     onRefreshHealth: (recordHeartbeat: Boolean) -> Unit = {},
     onPushTelemetryNow: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -532,6 +534,46 @@ fun OverviewScreen(
                         Icon(Icons.Default.Webhook, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Webhooks")
+                    }
+                }
+            }
+        }
+
+        // API Keys & Backend Auth Launcher
+        item {
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, AmberTelemetry.copy(alpha = 0.45f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text("API Keys & Auth Tokens", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "Configure HTTPS backend auth scheme, Keystore-encrypted primary/secondary tokens, and live auth check.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    OutlinedButton(
+                        onClick = onOpenApiKeys,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("overview_open_api_keys_button")
+                    ) {
+                        Icon(Icons.Default.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("API Keys")
                     }
                 }
             }

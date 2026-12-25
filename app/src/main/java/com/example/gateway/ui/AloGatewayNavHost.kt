@@ -19,6 +19,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Api
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.ListAlt
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SimCard
@@ -62,6 +63,7 @@ import com.example.gateway.service.SmsGatewayService
 import com.example.gateway.sms.PermissionManager
 import com.example.gateway.ui.components.StatusPill
 import com.example.gateway.ui.screens.ApiHubScreen
+import com.example.gateway.ui.screens.ApiKeysScreen
 import com.example.gateway.ui.screens.DispatchConsoleScreen
 import com.example.gateway.ui.screens.EnrollmentScreen
 import com.example.gateway.ui.screens.OverviewScreen
@@ -81,6 +83,7 @@ const val ROUTE_SECURITY = "security"
 const val ROUTE_ENROLLMENT = "enrollment"
 const val ROUTE_DISPATCH_CONSOLE = "dispatch_console"
 const val ROUTE_WEBHOOKS = "webhooks"
+const val ROUTE_API_KEYS = "api_keys"
 
 private data class NavDestination(
     val route: String,
@@ -101,6 +104,7 @@ private val RAIL_DESTINATIONS = BOTTOM_DESTINATIONS +
     listOf(
         NavDestination(ROUTE_DISPATCH_CONSOLE, R.string.nav_dispatch_console, Icons.AutoMirrored.Filled.Send, "nav_dispatch_console"),
         NavDestination(ROUTE_WEBHOOKS, R.string.nav_webhooks, Icons.Default.Webhook, "nav_webhooks"),
+        NavDestination(ROUTE_API_KEYS, R.string.nav_api_keys, Icons.Default.Key, "nav_api_keys"),
         NavDestination(ROUTE_SECURITY, R.string.nav_settings, Icons.Default.Security, "nav_security")
     )
 
@@ -281,6 +285,7 @@ fun AloGatewayRoot(
                                 onOpenDispatchConsole = { navigateTo(ROUTE_DISPATCH_CONSOLE) },
                                 onOpenDeliveryReports = { navigateTo(ROUTE_QUEUE) },
                                 onOpenWebhooks = { navigateTo(ROUTE_WEBHOOKS) },
+                                onOpenApiKeys = { navigateTo(ROUTE_API_KEYS) },
                                 onRefreshHealth = viewModel::refreshSystemHealth,
                                 onPushTelemetryNow = viewModel::pushSimTelemetryNow
                             )
@@ -362,7 +367,8 @@ fun AloGatewayRoot(
                                     )
                                 },
                                 onSaveSettings = viewModel::saveServerSettings,
-                                onOpenEnrollment = { navigateTo(ROUTE_ENROLLMENT) }
+                                onOpenEnrollment = { navigateTo(ROUTE_ENROLLMENT) },
+                                onOpenApiKeys = { navigateTo(ROUTE_API_KEYS) }
                             )
                         }
                         composable(ROUTE_ENROLLMENT) {
@@ -415,6 +421,24 @@ fun AloGatewayRoot(
                                 onSaveMqttConfig = viewModel::saveMqttConfig,
                                 onTestMqttPublish = viewModel::testMqttPublish,
                                 onPushSimTelemetryNow = viewModel::pushSimTelemetryNow
+                            )
+                        }
+                        composable(ROUTE_API_KEYS) {
+                            ApiKeysScreen(
+                                state = state,
+                                onBack = {
+                                    if (!navController.popBackStack()) {
+                                        navigateTo(ROUTE_OVERVIEW)
+                                    }
+                                },
+                                onSaveBackendAuth = viewModel::saveBackendAuthConfig,
+                                onGenerateBackendToken = viewModel::generateBackendApiToken,
+                                onToggleRevealTokens = viewModel::toggleRevealApiAuthTokens,
+                                onVerifyAuth = viewModel::verifyBackendApiAuth,
+                                onClearTokens = viewModel::clearAllApiAuthTokens,
+                                onRotateDeviceToken = viewModel::rotateDeviceToken,
+                                onRotateLocalApiKey = viewModel::rotateLocalApiKey,
+                                onToggleRevealLocalApiKey = viewModel::toggleRevealLocalApiKey
                             )
                         }
                     }

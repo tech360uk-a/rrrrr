@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.EnhancedEncryption
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -72,6 +73,7 @@ fun SecurityScreen(
         forwardInbound: Boolean
     ) -> Unit,
     onOpenEnrollment: () -> Unit = {},
+    onOpenApiKeys: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val config = state.config
@@ -286,6 +288,17 @@ fun SecurityScreen(
                         Icon(Icons.Default.QrCode2, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Open QR & Cluster Enrollment Flow")
+                    }
+                    OutlinedButton(
+                        onClick = onOpenApiKeys,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("security_open_api_keys_button")
+                    ) {
+                        Icon(Icons.Default.Key, contentDescription = null, tint = CyanElectric)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Manage API Keys & Auth Tokens")
                     }
                 }
             }

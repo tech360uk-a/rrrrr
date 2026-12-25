@@ -20,6 +20,7 @@ import com.example.gateway.data.local.SmsLogEntity
 import com.example.gateway.otp.EmailSyntaxVerifier
 import com.example.gateway.otp.FreeSmtpClient
 import com.example.gateway.otp.ZeroCostOtpRouter
+import com.example.gateway.security.AuthHeaderScheme
 import com.example.gateway.security.E2eeCipher
 import com.example.gateway.security.KeystoreCryptoManager
 import com.example.gateway.security.QrCodeEncoder
@@ -694,5 +695,22 @@ class GatewayCoreUnitTest {
 
         assertEquals("1d 2h 3m", SystemHealthMonitor.formatUptime((86_400L + 7_200L + 180L) * 1000L))
         assertEquals("4m 15s", SystemHealthMonitor.formatUptime(255_000L))
+    }
+
+    @Test
+    fun `auth header scheme formats tokens and falls back cleanly for unknown stored values`() {
+        assertEquals("Authorization", AuthHeaderScheme.BEARER.headerName)
+        assertEquals("Bearer tok_abc123", AuthHeaderScheme.BEARER.formatHeaderValue("tok_abc123"))
+
+        assertEquals("X-API-Key", AuthHeaderScheme.X_API_KEY.headerName)
+        assertEquals("tok_abc123", AuthHeaderScheme.X_API_KEY.formatHeaderValue("tok_abc123"))
+
+        assertEquals("X-ALO-Auth-Token", AuthHeaderScheme.X_ALO_AUTH.headerName)
+        assertEquals("tok_abc123", AuthHeaderScheme.X_ALO_AUTH.formatHeaderValue("tok_abc123"))
+
+        assertEquals(AuthHeaderScheme.X_API_KEY, AuthHeaderScheme.fromStored("X_API_KEY"))
+        assertEquals(AuthHeaderScheme.X_ALO_AUTH, AuthHeaderScheme.fromStored("X_ALO_AUTH"))
+        assertEquals(AuthHeaderScheme.BEARER, AuthHeaderScheme.fromStored("UNKNOWN_SCHEME"))
+        assertEquals(AuthHeaderScheme.BEARER, AuthHeaderScheme.fromStored(null))
     }
 }

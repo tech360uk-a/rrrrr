@@ -19,6 +19,7 @@ import com.example.gateway.data.remote.UsageSummaryResponse
 import com.example.gateway.data.repository.GatewayRepository
 import com.example.gateway.data.repository.OperationOutcome
 import com.example.gateway.otp.ZeroCostOtpDispatchResult
+import com.example.gateway.security.AuthHeaderScheme
 import com.example.gateway.security.ClusterProvisioningPayload
 import com.example.gateway.security.GatewayConfig
 import com.example.gateway.security.QrParseResult
@@ -65,6 +66,7 @@ data class GatewayUiState(
     val localIpAddresses: List<String> = emptyList(),
     val revealedLocalApiKey: String? = null,
     val revealedNodeCredentials: Pair<String, String>? = null,
+    val revealedApiAuthTokens: Pair<String, String>? = null,
     val queueDepth: Int = 0,
     val sentTodayCount: Int = 0,
     val deliveredTodayCount: Int = 0,
@@ -103,7 +105,8 @@ private data class RevealedStateBundle(
     val lastAiOutput: Pair<String, Boolean>?,
     val pendingProvisioning: ClusterProvisioningPayload?,
     val systemHealth: SystemHealthSnapshot? = null,
-    val healthHistory: List<SystemHealthSnapshot> = emptyList()
+    val healthHistory: List<SystemHealthSnapshot> = emptyList(),
+    val apiAuthTokens: Pair<String, String>? = null
 )
 
 private data class OpsUiState(
@@ -129,6 +132,7 @@ class GatewayViewModel(
     private val lastAiOutputFlow = MutableStateFlow<Pair<String, Boolean>?>(null)
     private val pendingProvisioningFlow = MutableStateFlow<ClusterProvisioningPayload?>(null)
     private val healthStateFlow = MutableStateFlow<Pair<SystemHealthSnapshot?, List<SystemHealthSnapshot>>>(null to emptyList())
+    private val revealedApiAuthTokensFlow = MutableStateFlow<Pair<String, String>?>(null)
 
     private val countsFlow = combine(
         repository.queueDepthFlow,
@@ -152,13 +156,15 @@ class GatewayViewModel(
     }
 
     private val revealedKeysFlow = combine(
-        combine(revealedLocalKeyFlow, revealedNodeCredsFlow) { localKey, nodeCreds -> localKey to nodeCreds },
+        combine(revealedLocalKeyFlow, revealedNodeCredsFlow, revealedApiAuthTokensFlow) { localKey, nodeCreds, apiTokens ->
+            Triple(localKey, nodeCreds, apiTokens)
+        },
         combine(lastOtpResultFlow, lastAiOutputFlow, pendingProvisioningFlow) { otpRes, aiOut, pendingProv ->
             Triple(otpRes, aiOut, pendingProv)
         },
         healthStateFlow
-    ) { (localKey, nodeCreds), (otpRes, aiOut, pendingProv), (health, history) ->
-        RevealedStateBundle(localKey, nodeCreds, otpRes, aiOut, pendingProv, health, history)
+    ) { (localKey, nodeCreds, apiTokens), (otpRes, aiOut, pendingProv), (health, history) ->
+        RevealedStateBundle(localKey, nodeCreds, otpRes, aiOut, pendingProv, health, history, apiTokens)
     }
 
     private val opsFlow = combine(
@@ -200,6 +206,7 @@ class GatewayViewModel(
             localIpAddresses = ops.localIps,
             revealedLocalApiKey = ops.revealed.localApiKey,
             revealedNodeCredentials = ops.revealed.nodeCreds,
+            revealedApiAuthTokens = ops.revealed.apiAuthTokens,
             queueDepth = counts.queueDepth,
             sentTodayCount = counts.sentToday,
             deliveredTodayCount = counts.deliveredToday,
@@ -682,6 +689,89 @@ class GatewayViewModel(
                 if (apiKey.isBlank()) "ALO API key cleared." else "ALO API key encrypted and stored.",
                 isError = false
             )
+        }
+    }
+
+    fun saveBackendAuthConfig(
+        serverBaseUrl: String,
+        authHeaderScheme: AuthHeaderScheme,
+        authEndpointPath: String,
+        primaryApiKey: String?,
+        secondaryApiKey: String?
+    ) {
+        viewModelScope.launch {
+            busyFlow.value = true
+            when (
+                val res = repository.saveBackendAuthConfig(
+                    serverBaseUrl = serverBaseUrl,
+                    authHeaderScheme = authHeaderScheme,
+                    authEndpointPath = authEndpointPath,
+                    primaryApiKey = primaryApiKey,
+                    secondaryApiKey = secondaryApiKey
+                )
+            ) {
+                is OperationOutcome.Success -> {
+                    revealedApiAuthTokensFlow.value = null
+                    setBanner(res.message, isError = false)
+                }
+                is OperationOutcome.Failure -> setBanner(res.message, isError = true)
+            }
+            busyFlow.value = false
+        }
+    }
+
+    fun generateBackendApiToken() {
+        viewModelScope.launch {
+            busyFlow.value = true
+            when (val res = repository.generateAndSaveBackendApiToken()) {
+                is OperationOutcome.Success -> {
+                    val secondary = repository.getDecryptedApiAuthTokens().second
+                    revealedApiAuthTokensFlow.value = res.data to secondary
+                    setBanner(res.message, isError = false)
+                }
+                is OperationOutcome.Failure -> setBanner(res.message, isError = true)
+            }
+            busyFlow.value = false
+        }
+    }
+
+    fun toggleRevealApiAuthTokens() {
+        viewModelScope.launch {
+            if (revealedApiAuthTokensFlow.value != null) {
+                revealedApiAuthTokensFlow.value = null
+            } else {
+                val pair = repository.getDecryptedApiAuthTokens()
+                if (pair.first.isBlank() && pair.second.isBlank()) {
+                    setBanner("No backend API keys saved yet.", isError = true)
+                } else {
+                    revealedApiAuthTokensFlow.value = pair
+                }
+            }
+        }
+    }
+
+    fun verifyBackendApiAuth() {
+        viewModelScope.launch {
+            busyFlow.value = true
+            when (val res = repository.verifyBackendApiAuth()) {
+                is OperationOutcome.Success -> setBanner(res.message, isError = false)
+                is OperationOutcome.Failure -> setBanner(res.message, isError = true)
+            }
+            busyFlow.value = false
+        }
+    }
+
+    fun clearAllApiAuthTokens() {
+        viewModelScope.launch {
+            busyFlow.value = true
+            when (val res = repository.clearAllApiAuthTokens()) {
+                is OperationOutcome.Success -> {
+                    revealedApiAuthTokensFlow.value = null
+                    setBanner(res.message, isError = false)
+                }
+                is OperationOutcome.Failure -> setBanner(res.message, isError = true)
+            }
+            busyFlow.value = false
         }
     }
 

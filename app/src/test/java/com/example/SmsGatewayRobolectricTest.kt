@@ -27,6 +27,7 @@ import com.example.gateway.data.local.SimConfigEntity
 import com.example.gateway.data.local.SmsJobEntity
 import com.example.gateway.data.local.SmsJobStatus
 import com.example.gateway.data.local.SmsLogEntity
+import com.example.gateway.security.AuthHeaderScheme
 import com.example.gateway.security.EnrollmentStatus
 import com.example.gateway.security.GatewayConfig
 import com.example.gateway.service.SmsGatewayService
@@ -39,6 +40,7 @@ import com.example.gateway.telemetry.SimInfoManager
 import com.example.gateway.telemetry.SystemHealthSnapshot
 import com.example.gateway.telemetry.WatchdogStatus
 import com.example.gateway.ui.GatewayUiState
+import com.example.gateway.ui.screens.ApiKeysScreen
 import com.example.gateway.ui.screens.DispatchConsoleScreen
 import com.example.gateway.ui.screens.EnrollmentScreen
 import com.example.gateway.ui.screens.QueueScreen
@@ -686,5 +688,98 @@ class SmsGatewayRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("system_health_tab").performScrollToNode(hasText("Watchdog heartbeat • HEALTHY"))
         composeRule.onNodeWithText("Watchdog heartbeat • HEALTHY").assertIsDisplayed()
+    }
+
+    @Test
+    fun apiKeysScreen_savesHeaderSchemeAndInvokesVaultActions() {
+        var savedUrl: String? = null
+        var savedScheme: AuthHeaderScheme? = null
+        var savedPath: String? = null
+        var savedPrimary: String? = null
+        var verifyClicked = false
+        var generateClicked = false
+        var revealClicked = false
+
+        val uiState = GatewayUiState(
+            config = GatewayConfig(
+                serverBaseUrl = "https://alolabs.net",
+                authEndpointPath = "/api/v1/health",
+                authHeaderScheme = AuthHeaderScheme.BEARER,
+                hasPublicApiKey = true,
+                maskedPublicApiKey = "alo_****7890",
+                publicApiKeyFingerprint = "ab12cd34",
+                lastAuthCheckAt = 1_700_000_000_000L,
+                lastAuthCheckOk = true,
+                lastAuthCheckMessage = "HTTP 200 (42 ms)"
+            )
+        )
+
+        composeRule.setContent {
+            AloGatewayTheme {
+                ApiKeysScreen(
+                    state = uiState,
+                    onBack = {},
+                    onSaveBackendAuth = { url, scheme, path, primary, _ ->
+                        savedUrl = url
+                        savedScheme = scheme
+                        savedPath = path
+                        savedPrimary = primary
+                    },
+                    onGenerateBackendToken = { generateClicked = true },
+                    onToggleRevealTokens = { revealClicked = true },
+                    onVerifyAuth = { verifyClicked = true },
+                    onClearTokens = {},
+                    onRotateDeviceToken = {},
+                    onRotateLocalApiKey = {},
+                    onToggleRevealLocalApiKey = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("api_keys_screen").assertIsDisplayed()
+        composeRule.onNodeWithTag("api_auth_status_banner").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("api_keys_server_url_input")
+            .performScrollTo()
+            .performTextReplacement("https://api.alolabs.org")
+        composeRule.onNodeWithTag("api_keys_auth_path_input")
+            .performScrollTo()
+            .performTextReplacement("/v2/auth/ping")
+        composeRule.onNodeWithTag("auth_scheme_X_API_KEY")
+            .performScrollTo()
+            .performClick()
+        composeRule.onNodeWithTag("api_keys_primary_input")
+            .performScrollTo()
+            .performTextReplacement("alo_live_secret_12345")
+
+        composeRule.onNodeWithTag("save_api_auth_config_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals("https://api.alolabs.org", savedUrl)
+        assertEquals(AuthHeaderScheme.X_API_KEY, savedScheme)
+        assertEquals("/v2/auth/ping", savedPath)
+        assertEquals("alo_live_secret_12345", savedPrimary)
+
+        composeRule.onNodeWithTag("verify_api_auth_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        assertTrue(verifyClicked)
+
+        composeRule.onNodeWithTag("generate_api_token_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        assertTrue(generateClicked)
+
+        composeRule.onNodeWithTag("api_keys_list")
+            .performScrollToNode(hasTestTag("reveal_api_tokens_button"))
+        composeRule.onNodeWithTag("reveal_api_tokens_button")
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        assertTrue(revealClicked)
     }
 }

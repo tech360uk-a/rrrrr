@@ -26,6 +26,24 @@ enum class EnrollmentStatus(val label: String) {
     REVOKED("Revoked")
 }
 
+enum class AuthHeaderScheme(val label: String, val headerName: String) {
+    BEARER("Authorization: Bearer", "Authorization"),
+    X_API_KEY("X-API-Key Header", "X-API-Key"),
+    X_ALO_AUTH("X-ALO-Auth-Token", "X-ALO-Auth-Token");
+
+    fun formatHeaderValue(token: String): String = when (this) {
+        BEARER -> "Bearer $token"
+        X_API_KEY -> token
+        X_ALO_AUTH -> token
+    }
+
+    companion object {
+        fun fromStored(name: String?): AuthHeaderScheme {
+            return entries.firstOrNull { it.name == name } ?: BEARER
+        }
+    }
+}
+
 data class GatewayConfig(
     val serverBaseUrl: String = "https://alolabs.net",
     val deviceId: String = "",
@@ -40,6 +58,16 @@ data class GatewayConfig(
     val deviceSecretFingerprint: String = "none",
     val hasPublicApiKey: Boolean = false,
     val maskedPublicApiKey: String = "Not configured",
+    val publicApiKeyFingerprint: String = "none",
+    val publicApiKeyUpdatedAt: Long = 0L,
+    val hasSecondaryApiKey: Boolean = false,
+    val maskedSecondaryApiKey: String = "Not configured",
+    val secondaryApiKeyFingerprint: String = "none",
+    val authHeaderScheme: AuthHeaderScheme = AuthHeaderScheme.BEARER,
+    val authEndpointPath: String = "/api/v1/health",
+    val lastAuthCheckAt: Long = 0L,
+    val lastAuthCheckOk: Boolean? = null,
+    val lastAuthCheckMessage: String? = null,
     val tokenExpiresAt: Long = 0L,
     val lastRotatedAt: Long = 0L,
     val lastHeartbeatAt: Long = 0L,
@@ -121,15 +149,25 @@ class GatewayPreferencesStore(
         val MQTT_LAST_PUBLISHED_AT = longPreferencesKey("mqtt_last_published_at")
         val MQTT_LAST_PUBLISH_OK = booleanPreferencesKey("mqtt_last_publish_ok")
         val MQTT_LAST_ERROR = stringPreferencesKey("mqtt_last_error")
+
+        val PUBLIC_API_KEY_UPDATED_AT = longPreferencesKey("public_api_key_updated_at")
+        val ENC_SECONDARY_API_KEY = stringPreferencesKey("enc_secondary_api_key")
+        val AUTH_HEADER_SCHEME = stringPreferencesKey("auth_header_scheme")
+        val AUTH_ENDPOINT_PATH = stringPreferencesKey("auth_endpoint_path")
+        val LAST_AUTH_CHECK_AT = longPreferencesKey("last_auth_check_at")
+        val LAST_AUTH_CHECK_OK = booleanPreferencesKey("last_auth_check_ok")
+        val LAST_AUTH_CHECK_MSG = stringPreferencesKey("last_auth_check_msg")
     }
 
     val configFlow: Flow<GatewayConfig> = context.gatewayDataStore.data.map { prefs ->
         val rawToken = crypto.decrypt(prefs[Keys.ENC_DEVICE_TOKEN].orEmpty())
         val rawSecret = crypto.decrypt(prefs[Keys.ENC_DEVICE_SECRET].orEmpty())
         val rawApiKey = crypto.decrypt(prefs[Keys.ENC_PUBLIC_API_KEY].orEmpty())
+        val rawSecondaryKey = crypto.decrypt(prefs[Keys.ENC_SECONDARY_API_KEY].orEmpty())
         val rawLocalKey = crypto.decrypt(prefs[Keys.ENC_LOCAL_API_KEY].orEmpty())
         val rawE2ee = crypto.decrypt(prefs[Keys.ENC_E2EE_PASSPHRASE].orEmpty())
         val rawMqttPass = crypto.decrypt(prefs[Keys.ENC_MQTT_PASSWORD].orEmpty())
+        val authScheme = AuthHeaderScheme.fromStored(prefs[Keys.AUTH_HEADER_SCHEME])
         val statusName = prefs[Keys.ENROLLMENT_STATUS] ?: EnrollmentStatus.UNENROLLED.name
         val status = runCatching { EnrollmentStatus.valueOf(statusName) }
             .getOrDefault(EnrollmentStatus.UNENROLLED)
@@ -148,6 +186,16 @@ class GatewayPreferencesStore(
             deviceSecretFingerprint = crypto.sha256Prefix(rawSecret),
             hasPublicApiKey = rawApiKey.isNotBlank(),
             maskedPublicApiKey = crypto.maskCredential(rawApiKey),
+            publicApiKeyFingerprint = crypto.sha256Prefix(rawApiKey),
+            publicApiKeyUpdatedAt = prefs[Keys.PUBLIC_API_KEY_UPDATED_AT] ?: 0L,
+            hasSecondaryApiKey = rawSecondaryKey.isNotBlank(),
+            maskedSecondaryApiKey = crypto.maskCredential(rawSecondaryKey),
+            secondaryApiKeyFingerprint = crypto.sha256Prefix(rawSecondaryKey),
+            authHeaderScheme = authScheme,
+            authEndpointPath = prefs[Keys.AUTH_ENDPOINT_PATH] ?: "/api/v1/health",
+            lastAuthCheckAt = prefs[Keys.LAST_AUTH_CHECK_AT] ?: 0L,
+            lastAuthCheckOk = prefs[Keys.LAST_AUTH_CHECK_OK],
+            lastAuthCheckMessage = prefs[Keys.LAST_AUTH_CHECK_MSG],
             tokenExpiresAt = prefs[Keys.TOKEN_EXPIRES_AT] ?: 0L,
             lastRotatedAt = prefs[Keys.LAST_ROTATED_AT] ?: 0L,
             lastHeartbeatAt = prefs[Keys.LAST_HEARTBEAT_AT] ?: 0L,
@@ -349,10 +397,73 @@ class GatewayPreferencesStore(
         context.gatewayDataStore.edit { prefs ->
             if (apiKey.isBlank()) {
                 prefs.remove(Keys.ENC_PUBLIC_API_KEY)
+                prefs[Keys.PUBLIC_API_KEY_UPDATED_AT] = 0L
             } else {
                 prefs[Keys.ENC_PUBLIC_API_KEY] = crypto.encrypt(apiKey.trim())
+                prefs[Keys.PUBLIC_API_KEY_UPDATED_AT] = System.currentTimeMillis()
             }
         }
+    }
+
+    suspend fun saveBackendAuthConfig(
+        serverBaseUrl: String,
+        authHeaderScheme: AuthHeaderScheme,
+        authEndpointPath: String,
+        primaryApiKey: String?,
+        secondaryApiKey: String?
+    ) {
+        val now = System.currentTimeMillis()
+        context.gatewayDataStore.edit { prefs ->
+            prefs[Keys.SERVER_BASE_URL] = serverBaseUrl.trim().trimEnd('/')
+            prefs[Keys.AUTH_HEADER_SCHEME] = authHeaderScheme.name
+            val normalizedPath = authEndpointPath.trim().let { if (it.isBlank()) "/api/v1/health" else if (it.startsWith("/")) it else "/$it" }
+            prefs[Keys.AUTH_ENDPOINT_PATH] = normalizedPath
+            if (primaryApiKey != null) {
+                if (primaryApiKey.isBlank()) {
+                    prefs.remove(Keys.ENC_PUBLIC_API_KEY)
+                    prefs[Keys.PUBLIC_API_KEY_UPDATED_AT] = 0L
+                } else {
+                    prefs[Keys.ENC_PUBLIC_API_KEY] = crypto.encrypt(primaryApiKey.trim())
+                    prefs[Keys.PUBLIC_API_KEY_UPDATED_AT] = now
+                }
+            }
+            if (secondaryApiKey != null) {
+                if (secondaryApiKey.isBlank()) {
+                    prefs.remove(Keys.ENC_SECONDARY_API_KEY)
+                } else {
+                    prefs[Keys.ENC_SECONDARY_API_KEY] = crypto.encrypt(secondaryApiKey.trim())
+                }
+            }
+        }
+    }
+
+    suspend fun getDecryptedSecondaryApiKey(): String {
+        val enc = context.gatewayDataStore.data.first()[Keys.ENC_SECONDARY_API_KEY].orEmpty()
+        return crypto.decrypt(enc)
+    }
+
+    suspend fun clearAllApiAuthTokens() {
+        context.gatewayDataStore.edit { prefs ->
+            prefs.remove(Keys.ENC_PUBLIC_API_KEY)
+            prefs.remove(Keys.ENC_SECONDARY_API_KEY)
+            prefs[Keys.PUBLIC_API_KEY_UPDATED_AT] = 0L
+            prefs.remove(Keys.LAST_AUTH_CHECK_OK)
+            prefs.remove(Keys.LAST_AUTH_CHECK_MSG)
+            prefs[Keys.LAST_AUTH_CHECK_AT] = 0L
+        }
+    }
+
+    suspend fun recordAuthCheckResult(ok: Boolean, message: String) {
+        context.gatewayDataStore.edit { prefs ->
+            prefs[Keys.LAST_AUTH_CHECK_AT] = System.currentTimeMillis()
+            prefs[Keys.LAST_AUTH_CHECK_OK] = ok
+            prefs[Keys.LAST_AUTH_CHECK_MSG] = message
+        }
+    }
+
+    fun generateSecureToken(prefix: String = "alo_tok"): String {
+        val bytes = ByteArray(24).also { SecureRandom().nextBytes(it) }
+        return "${prefix}_" + bytes.joinToString("") { "%02x".format(it) }
     }
 
     suspend fun updateServerSettings(

@@ -35,6 +35,7 @@ import com.example.gateway.data.remote.VerifyOtpApiRequest
 import com.example.gateway.otp.OtpVerifyResult
 import com.example.gateway.otp.ZeroCostOtpDispatchResult
 import com.example.gateway.otp.ZeroCostOtpRouter
+import com.example.gateway.security.AuthHeaderScheme
 import com.example.gateway.security.E2eeCipher
 import com.example.gateway.security.EnrollmentStatus
 import com.example.gateway.security.GatewayConfig
@@ -52,10 +53,13 @@ import com.example.gateway.webhook.MqttTelemetryClient
 import com.example.gateway.webhook.MqttTopicBuilder
 import com.example.gateway.webhook.WebhookDispatcher
 import com.example.gateway.webhook.WebhookEventTypes
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import okhttp3.Request
 import java.util.UUID
 
 sealed class OperationOutcome<out T> {
@@ -971,6 +975,113 @@ class GatewayRepository(
             }
         }.getOrElse { ex ->
             OperationOutcome.Failure(ex.message ?: "Unable to reach ${config.serverBaseUrl}")
+        }
+    }
+
+    suspend fun saveBackendAuthConfig(
+        serverBaseUrl: String,
+        authHeaderScheme: AuthHeaderScheme,
+        authEndpointPath: String,
+        primaryApiKey: String?,
+        secondaryApiKey: String?
+    ): OperationOutcome<Unit> {
+        val cleanUrl = serverBaseUrl.trim().trimEnd('/')
+        if (!cleanUrl.startsWith("https://")) {
+            return OperationOutcome.Failure("Backend URL must start with https:// for encrypted token transport.")
+        }
+        if (primaryApiKey != null && primaryApiKey.isNotBlank() && primaryApiKey.trim().length < 8) {
+            return OperationOutcome.Failure("API token must be at least 8 characters long.")
+        }
+        prefsStore.saveBackendAuthConfig(
+            serverBaseUrl = cleanUrl,
+            authHeaderScheme = authHeaderScheme,
+            authEndpointPath = authEndpointPath,
+            primaryApiKey = primaryApiKey,
+            secondaryApiKey = secondaryApiKey
+        )
+        networkClient.updateBaseUrl(cleanUrl)
+        logAudit(
+            "SECURITY",
+            AuditSeverity.INFO,
+            "Backend API auth config updated",
+            "URL=$cleanUrl • Scheme=${authHeaderScheme.headerName} • Primary=${if (primaryApiKey != null) "updated" else "kept"} • Secondary=${if (secondaryApiKey != null) "updated" else "kept"}"
+        )
+        return OperationOutcome.Success(Unit, "API authentication settings encrypted and saved.")
+    }
+
+    suspend fun generateAndSaveBackendApiToken(): OperationOutcome<String> {
+        val token = prefsStore.generateSecureToken("alo_tok")
+        prefsStore.savePublicApiKey(token)
+        logAudit(
+            "SECURITY",
+            AuditSeverity.INFO,
+            "Generated new backend API token",
+            "SHA-256 prefix=${crypto.sha256Prefix(token)} (stored in Android Keystore)"
+        )
+        return OperationOutcome.Success(token, "New secure API token generated and encrypted.")
+    }
+
+    suspend fun getDecryptedApiAuthTokens(): Pair<String, String> {
+        val primary = prefsStore.getDecryptedPublicApiKey()
+        val secondary = prefsStore.getDecryptedSecondaryApiKey()
+        return primary to secondary
+    }
+
+    suspend fun clearAllApiAuthTokens(): OperationOutcome<Unit> {
+        prefsStore.clearAllApiAuthTokens()
+        logAudit("SECURITY", AuditSeverity.WARN, "Backend API tokens wiped", "Primary and secondary auth tokens removed from Keystore.")
+        return OperationOutcome.Success(Unit, "Stored API tokens cleared.")
+    }
+
+    suspend fun verifyBackendApiAuth(): OperationOutcome<Int> = withContext(Dispatchers.IO) {
+        val config = prefsStore.configFlow.first()
+        val cleanBase = config.serverBaseUrl.trim().trimEnd('/')
+        if (!cleanBase.startsWith("https://")) {
+            val msg = "Backend URL must use HTTPS."
+            prefsStore.recordAuthCheckResult(false, msg)
+            return@withContext OperationOutcome.Failure(msg)
+        }
+        val token = prefsStore.getDecryptedPublicApiKey()
+        if (token.isBlank()) {
+            val msg = "Save a primary API key or token before testing authentication."
+            prefsStore.recordAuthCheckResult(false, msg)
+            return@withContext OperationOutcome.Failure(msg)
+        }
+        val path = config.authEndpointPath.let { if (it.startsWith("/")) it else "/$it" }
+        val targetUrl = "$cleanBase$path"
+        val startNs = System.nanoTime()
+
+        val request = Request.Builder()
+            .url(targetUrl)
+            .get()
+            .header(config.authHeaderScheme.headerName, config.authHeaderScheme.formatHeaderValue(token))
+            .header("X-Request-Id", UUID.randomUUID().toString())
+            .build()
+
+        runCatching {
+            networkClient.httpClient.newCall(request).execute().use { res ->
+                val latencyMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+                val code = res.code
+                val ok = res.isSuccessful
+                val msg = if (ok) {
+                    "Authenticated HTTP $code (${latencyMs}ms) via ${config.authHeaderScheme.headerName}"
+                } else {
+                    "Rejected HTTP $code ${res.message} (${latencyMs}ms)"
+                }
+                prefsStore.recordAuthCheckResult(ok, msg)
+                logAudit(
+                    "SECURITY",
+                    if (ok) AuditSeverity.INFO else AuditSeverity.WARN,
+                    "Backend API auth check",
+                    "$targetUrl -> $msg"
+                )
+                if (ok) OperationOutcome.Success(code, msg) else OperationOutcome.Failure(msg, code)
+            }
+        }.getOrElse { ex ->
+            val err = ex.message ?: "Connection failed"
+            prefsStore.recordAuthCheckResult(false, err)
+            logAudit("SECURITY", AuditSeverity.ERROR, "Backend API auth check failed", "$targetUrl -> $err")
+            OperationOutcome.Failure("Auth check failed: $err")
         }
     }
 
