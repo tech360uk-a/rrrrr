@@ -38,7 +38,7 @@ import java.net.Socket
 import javax.crypto.spec.SecretKeySpec
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [35])
 class SecurityHardeningRobolectricTest {
     private lateinit var db: AloGatewayDatabase
 
@@ -115,6 +115,24 @@ class SecurityHardeningRobolectricTest {
         assertEquals(SmsJobStatus.IN_FLIGHT.name, dao.getById(claimedId)?.status)
         assertEquals(1, dao.markInterruptedSubmissionsUnknown())
         assertEquals(SmsJobStatus.UNKNOWN.name, dao.getById(claimedId)?.status)
+    }
+
+    @Test fun `carrier failures and uncertain submissions can never be retried in place`() = runTest {
+        val dao = db.smsJobDao()
+        val now = System.currentTimeMillis()
+        dao.insertIfAbsent(job("radio-failed").copy(status = SmsJobStatus.FAILED.name,
+            submittedAt = now - 1000, nextRetryAt = now - 100, maxRetries = 5))
+        dao.insertIfAbsent(job("unknown").copy(status = SmsJobStatus.UNKNOWN.name,
+            submittedAt = now - 1000, maxRetries = 5))
+        assertTrue(dao.getRetryableFailedJobs(now).isEmpty())
+        assertTrue(dao.getAllFailedOrUnknownJobs().isEmpty())
+        assertEquals(0, dao.claimForDispatch("radio-failed", now))
+        assertEquals(0, dao.requeueJobForManualRetry("radio-failed", 6))
+        assertEquals(0, dao.requeueJobForManualRetry("unknown", 6))
+        assertNull(dao.nextDeferredAt())
+        dao.insertIfAbsent(job("pre-radio").copy(status = SmsJobStatus.FAILED.name, maxRetries = 5))
+        assertEquals(1, dao.requeueJobForManualRetry("pre-radio", 6))
+        assertEquals(SmsJobStatus.QUEUED.name, dao.getById("pre-radio")?.status)
     }
 
     @Test fun `deferred jobs cannot be claimed early and become due at retry time`() = runTest {

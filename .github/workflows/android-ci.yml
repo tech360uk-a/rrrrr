@@ -41,6 +41,16 @@ jobs:
           fi
           exit "$result"
 
+      - name: Upload test results (also on failure)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: alo-gateway-test-results
+          path: |
+            app/build/test-results/testDebugUnitTest/*.xml
+            app/build/reports/tests/testDebugUnitTest/**
+          if-no-files-found: ignore
+
       - name: Assemble debug APK
         run: ./gradlew :app:assembleDebug --no-daemon
 

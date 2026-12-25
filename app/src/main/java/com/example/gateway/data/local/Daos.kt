@@ -19,10 +19,10 @@ interface SmsJobDao {
     fun observePendingDispatchJobs(): Flow<List<SmsJobEntity>>
 
     @Query("SELECT MIN(nextRetryAt) FROM sms_jobs WHERE nextRetryAt IS NOT NULL AND " +
-        "(status = 'RATE_LIMITED' OR (status = 'FAILED' AND retryCount < maxRetries))")
+        "(status = 'RATE_LIMITED' OR (status = 'FAILED' AND submittedAt IS NULL AND retryCount < maxRetries))")
     suspend fun nextDeferredAt(): Long?
 
-    @Query("SELECT * FROM sms_jobs WHERE status = 'FAILED' AND retryCount < maxRetries AND (nextRetryAt IS NULL OR nextRetryAt <= :now) ORDER BY priority ASC, acceptedAt ASC")
+    @Query("SELECT * FROM sms_jobs WHERE status = 'FAILED' AND submittedAt IS NULL AND retryCount < maxRetries AND (nextRetryAt IS NULL OR nextRetryAt <= :now) ORDER BY priority ASC, acceptedAt ASC")
     suspend fun getRetryableFailedJobs(now: Long): List<SmsJobEntity>
 
     /** Bulk retries are restricted to failures occurring before any modem submission. */
@@ -102,7 +102,7 @@ interface SmsJobDao {
         "simSubscriptionId = COALESCE(:resolvedSubId, simSubscriptionId), syncedToServer = 0 " +
         "WHERE id = :id AND ((status IN ('QUEUED', 'ACCEPTED') AND (scheduledAt IS NULL OR scheduledAt <= :now)) " +
         "OR (status = 'RATE_LIMITED' AND nextRetryAt IS NOT NULL AND nextRetryAt <= :now) " +
-        "OR (status = 'FAILED' AND retryCount < maxRetries AND (nextRetryAt IS NULL OR nextRetryAt <= :now)))")
+        "OR (status = 'FAILED' AND submittedAt IS NULL AND retryCount < maxRetries AND (nextRetryAt IS NULL OR nextRetryAt <= :now)))")
     suspend fun claimForDispatch(id: String, now: Long, resolvedSubId: Int? = null): Int
 
     @Query("UPDATE sms_jobs SET status = 'SUBMITTED', nextRetryAt = NULL, errorCode = NULL, errorMessage = NULL " +
