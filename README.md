@@ -22,7 +22,7 @@
 
 ## Verification & Known External Blockers
 
-- **Android Compilation & Unit/Robolectric Tests**: GitHub Actions [run 51716953452](https://github.com/tech360uk-a/rrrrr/actions/runs/51716953452) passed `testDebugUnitTest` and `assembleDebug` on commit `336fac2` and uploaded a debug APK. This sandbox has no JDK/Android SDK; no physical device, carrier, backend or deployment validation has occurred. Historical results in [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md) are not a release gate. Do not release on CI alone.
+- **Android Compilation & Unit/Robolectric Tests**: GitHub Actions [run 51718932204](https://github.com/tech360uk-a/rrrrr/actions/runs/51718932204) passed `testDebugUnitTest` and `assembleDebug` on commit `18e93d8` and uploaded a debug APK. This sandbox has no JDK/Android SDK; no physical device, carrier, backend or deployment validation has occurred. Historical results in [`docs/TEST_REPORT.md`](docs/TEST_REPORT.md) are not a release gate. Do not release on CI alone.
 - **External / Hardware Scope Not Executed in Build Sandbox**:
   - No separate backend CRM web repository exists in this workspace (endpoints are consumed over HTTPS/WSS or reachable through a trusted secure tunnel).
   - Real carrier SIM `SEND_SMS` / `DELIVERED` PDU transmission requires physical Android device + active SIM card.
