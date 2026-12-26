@@ -135,7 +135,10 @@ data class GatewayConfig(
     val lastEndpointCheckAt: Long = 0L,
     val lastEndpointCheckOk: Boolean? = null,
     val lastEndpointCheckMessage: String? = null,
-    val lastEndpointLatencyMs: Long = 0L
+    val lastEndpointLatencyMs: Long = 0L,
+    val autoCheckUpdates: Boolean = true,
+    val lastUpdateCheckAt: Long = 0L,
+    val customUpdateUrl: String = ""
 )
 
 class GatewayPreferencesStore(
@@ -201,6 +204,9 @@ class GatewayPreferencesStore(
         val LAST_ENDPOINT_CHECK_OK = booleanPreferencesKey("last_endpoint_check_ok")
         val LAST_ENDPOINT_CHECK_MSG = stringPreferencesKey("last_endpoint_check_msg")
         val LAST_ENDPOINT_LATENCY_MS = longPreferencesKey("last_endpoint_latency_ms")
+        val AUTO_CHECK_UPDATES = booleanPreferencesKey("auto_check_updates")
+        val LAST_UPDATE_CHECK_AT = longPreferencesKey("last_update_check_at")
+        val CUSTOM_UPDATE_URL = stringPreferencesKey("custom_update_url")
     }
 
     val configFlow: Flow<GatewayConfig> = context.gatewayDataStore.data.map { prefs ->
@@ -282,7 +288,10 @@ class GatewayPreferencesStore(
             lastEndpointCheckAt = prefs[Keys.LAST_ENDPOINT_CHECK_AT] ?: 0L,
             lastEndpointCheckOk = prefs[Keys.LAST_ENDPOINT_CHECK_OK],
             lastEndpointCheckMessage = prefs[Keys.LAST_ENDPOINT_CHECK_MSG],
-            lastEndpointLatencyMs = prefs[Keys.LAST_ENDPOINT_LATENCY_MS] ?: 0L
+            lastEndpointLatencyMs = prefs[Keys.LAST_ENDPOINT_LATENCY_MS] ?: 0L,
+            autoCheckUpdates = prefs[Keys.AUTO_CHECK_UPDATES] ?: true,
+            lastUpdateCheckAt = prefs[Keys.LAST_UPDATE_CHECK_AT] ?: 0L,
+            customUpdateUrl = prefs[Keys.CUSTOM_UPDATE_URL].orEmpty()
         )
     }
 
@@ -561,6 +570,19 @@ class GatewayPreferencesStore(
             prefs[Keys.LAST_ENDPOINT_CHECK_OK] = ok
             prefs[Keys.LAST_ENDPOINT_LATENCY_MS] = latencyMs.coerceAtLeast(0L)
             prefs[Keys.LAST_ENDPOINT_CHECK_MSG] = message
+        }
+    }
+
+    suspend fun saveUpdateSettings(autoCheckUpdates: Boolean, customUpdateUrl: String) {
+        context.gatewayDataStore.edit { prefs ->
+            prefs[Keys.AUTO_CHECK_UPDATES] = autoCheckUpdates
+            prefs[Keys.CUSTOM_UPDATE_URL] = customUpdateUrl.trim()
+        }
+    }
+
+    suspend fun recordUpdateCheckTimestamp() {
+        context.gatewayDataStore.edit { prefs ->
+            prefs[Keys.LAST_UPDATE_CHECK_AT] = System.currentTimeMillis()
         }
     }
 

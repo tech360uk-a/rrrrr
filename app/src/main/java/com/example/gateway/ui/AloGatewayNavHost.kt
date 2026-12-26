@@ -34,16 +34,28 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.AloGatewayApp
+import com.example.gateway.update.AppUpdateState
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -127,6 +139,50 @@ fun AloGatewayRoot(
     val currentRoute = backStackEntry?.destination?.route ?: ROUTE_OVERVIEW
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
+    val app = context.applicationContext as? AloGatewayApp
+    val appUpdateManager = app?.container?.appUpdateManager
+    val prefsStore = app?.container?.prefsStore
+    val updateScope = rememberCoroutineScope()
+    val updateState by (appUpdateManager?.state?.collectAsStateWithLifecycle()
+        ?: remember { mutableStateOf<AppUpdateState>(AppUpdateState.Idle) })
+    var didRunAutoUpdateCheck by remember { mutableStateOf(false) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    DisposableEffect(lifecycleOwner, appUpdateManager) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                appUpdateManager?.recheckInstallPermission()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(state.config.serverBaseUrl, state.config.customUpdateUrl, state.config.autoCheckUpdates) {
+        if (!didRunAutoUpdateCheck && state.config.autoCheckUpdates && appUpdateManager != null &&
+            (state.config.serverBaseUrl.isNotBlank() || state.config.customUpdateUrl.isNotBlank())
+        ) {
+            didRunAutoUpdateCheck = true
+            prefsStore?.recordUpdateCheckTimestamp()
+            appUpdateManager.checkForUpdates(
+                serverBaseUrl = state.config.serverBaseUrl,
+                customUpdateUrl = state.config.customUpdateUrl,
+                silentIfUnconfigured = true
+            )
+        }
+    }
+
+    LaunchedEffect(updateState) {
+        val available = updateState as? AppUpdateState.UpdateAvailable ?: return@LaunchedEffect
+        val res = snackbarHostState.showSnackbar(
+            message = "Update v${available.release.versionName} is ready for in-place upgrade.",
+            actionLabel = "Update",
+            duration = SnackbarDuration.Long
+        )
+        if (res == SnackbarResult.ActionPerformed) {
+            navController.navigate(ROUTE_SECURITY) { launchSingleTop = true }
+        }
+    }
 
     val permissionManager = remember(context) { PermissionManager(context) }
     val requiredPermissions = remember {
@@ -375,7 +431,37 @@ fun AloGatewayRoot(
                                 onSaveSettings = viewModel::saveServerSettings,
                                 onOpenEnrollment = { navigateTo(ROUTE_ENROLLMENT) },
                                 onOpenApiKeys = { navigateTo(ROUTE_API_KEYS) },
-                                onOpenBackendEndpoint = { navigateTo(ROUTE_BACKEND_ENDPOINT) }
+                                onOpenBackendEndpoint = { navigateTo(ROUTE_BACKEND_ENDPOINT) },
+                                updateState = updateState,
+                                onCheckForUpdates = {
+                                    updateScope.launch {
+                                        prefsStore?.recordUpdateCheckTimestamp()
+                                        appUpdateManager?.checkForUpdates(
+                                            serverBaseUrl = state.config.serverBaseUrl,
+                                            customUpdateUrl = state.config.customUpdateUrl,
+                                            silentIfUnconfigured = false
+                                        )
+                                    }
+                                },
+                                onDownloadUpdate = { release ->
+                                    updateScope.launch {
+                                        appUpdateManager?.downloadAndVerifyUpdate(release)
+                                    }
+                                },
+                                onOpenInstallPermission = {
+                                    appUpdateManager?.openInstallUnknownAppsSettings()
+                                },
+                                onInstallUpdate = { release, apkPath ->
+                                    updateScope.launch {
+                                        appUpdateManager?.installVerifiedUpdate(release, apkPath)
+                                    }
+                                },
+                                onSaveUpdateSettings = { autoCheck, customUrl ->
+                                    updateScope.launch {
+                                        prefsStore?.saveUpdateSettings(autoCheck, customUrl)
+                                        snackbarHostState.showSnackbar("Update settings saved.")
+                                    }
+                                }
                             )
                         }
                         composable(ROUTE_ENROLLMENT) {

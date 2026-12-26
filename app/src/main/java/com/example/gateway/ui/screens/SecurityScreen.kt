@@ -47,10 +47,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.example.gateway.ui.GatewayUiState
+import com.example.gateway.ui.components.AppUpdateCard
 import com.example.gateway.ui.components.SectionTitle
 import com.example.gateway.ui.components.StatusPill
 import com.example.gateway.ui.components.formatTimestamp
 import com.example.gateway.ui.components.statusToneColor
+import com.example.gateway.update.AppReleaseInfo
+import com.example.gateway.update.AppUpdateState
 import com.example.ui.theme.CoralAlert
 import com.example.ui.theme.CyanElectric
 import com.example.ui.theme.EmeraldSignal
@@ -76,6 +79,12 @@ fun SecurityScreen(
     onOpenEnrollment: () -> Unit = {},
     onOpenApiKeys: () -> Unit = {},
     onOpenBackendEndpoint: () -> Unit = {},
+    updateState: AppUpdateState = AppUpdateState.Idle,
+    onCheckForUpdates: () -> Unit = {},
+    onDownloadUpdate: (AppReleaseInfo) -> Unit = {},
+    onOpenInstallPermission: () -> Unit = {},
+    onInstallUpdate: (AppReleaseInfo, String) -> Unit = { _, _ -> },
+    onSaveUpdateSettings: (autoCheck: Boolean, customUrl: String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val config = state.config
@@ -422,6 +431,22 @@ fun SecurityScreen(
                     }
                 }
             }
+        }
+
+        // In-Place Signed APK Auto-Update Card
+        item {
+            AppUpdateCard(
+                updateState = updateState,
+                autoCheckEnabled = config.autoCheckUpdates,
+                lastUpdateCheckAt = config.lastUpdateCheckAt,
+                customUpdateUrl = config.customUpdateUrl,
+                defaultBackendUrl = config.serverBaseUrl,
+                onCheckForUpdates = onCheckForUpdates,
+                onDownloadUpdate = onDownloadUpdate,
+                onOpenInstallPermission = onOpenInstallPermission,
+                onInstallUpdate = onInstallUpdate,
+                onSaveUpdateSettings = onSaveUpdateSettings
+            )
         }
     }
 }

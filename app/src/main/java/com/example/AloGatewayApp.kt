@@ -29,6 +29,7 @@ import com.example.gateway.security.StartupRecoveryGate
 import com.example.gateway.security.StartupRecoveryState
 import com.example.gateway.security.StartupRecoveryStatus
 import com.example.gateway.security.runStartupRecoverySteps
+import com.example.gateway.update.AppUpdateManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -123,6 +124,7 @@ class AppContainer(context: Context) {
         signalingClient = signalingClient,
         audioRouter = audioRouter
     )
+    val appUpdateManager: AppUpdateManager = AppUpdateManager(context.applicationContext)
 }
 
 class AloGatewayApp : Application() {
