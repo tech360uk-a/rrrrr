@@ -18,6 +18,124 @@ export default function ApiKeysPage() {
   const [secretOnce, setSecretOnce] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [snippetTab, setSnippetTab] = useState<'curl' | 'node' | 'php'>('curl');
+  const [copied, setCopied] = useState(false);
+  const [baseUrl, setBaseUrl] = useState('https://gateway.yourdomain.com');
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.location?.origin) {
+      setBaseUrl(window.location.origin);
+    }
+  }, []);
+
+  const displayKey = secretOnce ?? 'alo_live_YOUR_API_KEY';
+
+  const snippets: Record<'curl' | 'node' | 'php', string> = {
+    curl: `# 1. Send SMS
+curl -X POST "${baseUrl}/api/communication/v1/sms/send" \\
+  -H "Content-Type: application/json" \\
+  -H "x-api-key: ${displayKey}" \\
+  -d '{"to":"+8801XXXXXXXXX","message":"Hello from ALO Gateway","simSlot":0}'
+
+# 2. Send OTP
+curl -X POST "${baseUrl}/api/communication/v1/otp/send" \\
+  -H "Content-Type: application/json" \\
+  -H "x-api-key: ${displayKey}" \\
+  -d '{"to":"+8801XXXXXXXXX","channel":"sms","purpose":"login"}'
+
+# 3. Verify OTP
+curl -X POST "${baseUrl}/api/communication/v1/otp/verify" \\
+  -H "Content-Type: application/json" \\
+  -H "x-api-key: ${displayKey}" \\
+  -d '{"to":"+8801XXXXXXXXX","code":"123456","purpose":"login"}'
+
+# 4. Usage & Health
+curl "${baseUrl}/api/communication/v1/usage" -H "x-api-key: ${displayKey}"
+curl "${baseUrl}/health"`,
+    node: `// Next.js / Node.js (.env: ALO_GATEWAY_URL=${baseUrl}, ALO_GATEWAY_API_KEY=${displayKey})
+const GATEWAY_URL = process.env.ALO_GATEWAY_URL!;
+const API_KEY = process.env.ALO_GATEWAY_API_KEY!;
+
+export async function sendSms(to: string, message: string, simSlot?: number) {
+  const res = await fetch(\`\${GATEWAY_URL}/api/communication/v1/sms/send\`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': API_KEY,
+    },
+    body: JSON.stringify({ to, message, simSlot, idempotencyKey: crypto.randomUUID() }),
+  });
+  if (!res.ok) throw new Error(\`Gateway error \${res.status}: \${await res.text()}\`);
+  return res.json();
+}
+
+export async function sendOtp(to: string, channel: 'sms' | 'email' = 'sms') {
+  const res = await fetch(\`\${GATEWAY_URL}/api/communication/v1/otp/send\`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-api-key': API_KEY },
+    body: JSON.stringify({ to, channel, purpose: 'login' }),
+  });
+  return res.json();
+}
+
+export async function verifyOtp(to: string, code: string) {
+  const res = await fetch(\`\${GATEWAY_URL}/api/communication/v1/otp/verify\`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-api-key': API_KEY },
+    body: JSON.stringify({ to, code, purpose: 'login' }),
+  });
+  return res.json();
+}`,
+    php: `<?php
+// Hostinger / PHP (store credentials in server .env, never commit secrets)
+$gatewayUrl = getenv('ALO_GATEWAY_URL') ?: '${baseUrl}';
+$apiKey     = getenv('ALO_GATEWAY_API_KEY') ?: '${displayKey}';
+
+function aloGatewayPost(string $path, array $payload): array {
+    global $gatewayUrl, $apiKey;
+    $ch = curl_init(rtrim($gatewayUrl, '/') . $path);
+    curl_setopt_array($ch, [
+        CURLOPT_POST           => true,
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT        => 15,
+        CURLOPT_HTTPHEADER     => [
+            'Content-Type: application/json',
+            'x-api-key: ' . $apiKey,
+        ],
+        CURLOPT_POSTFIELDS     => json_encode($payload),
+    ]);
+    $raw = curl_exec($ch);
+    $http = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+    if ($http < 200 || $http >= 300) {
+        throw new RuntimeException("ALO Gateway HTTP {$http}: {$raw}");
+    }
+    return json_decode($raw ?: '{}', true) ?: [];
+}
+
+// Send SMS
+$sms = aloGatewayPost('/api/communication/v1/sms/send', [
+    'to'      => '+8801XXXXXXXXX',
+    'message' => 'Hello from Hostinger PHP!',
+]);
+
+// Send OTP
+$otp = aloGatewayPost('/api/communication/v1/otp/send', [
+    'to'      => '+8801XXXXXXXXX',
+    'channel' => 'sms',
+    'purpose' => 'login',
+]);`,
+  };
+
+  async function copySnippet() {
+    try {
+      await navigator.clipboard.writeText(snippets[snippetTab]);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError('Clipboard copy failed — select and copy manually.');
+    }
+  }
 
   async function load() {
     try {
@@ -136,6 +254,59 @@ export default function ApiKeysPage() {
             </tbody>
           </table>
         )}
+      </div>
+
+      <div className="card">
+        <div className="row" style={{ alignItems: 'center', marginBottom: 10 }}>
+          <div>
+            <h3 style={{ margin: 0 }}>Plug-and-play integration snippets</h3>
+            <p className="muted" style={{ margin: '4px 0 0' }}>
+              Connect any external app (Next.js, Hostinger PHP, or cURL) using one Base URL and one scoped <span className="mono">x-api-key</span> header.
+            </p>
+          </div>
+          <div className="spacer" />
+          <div className="row">
+            <button
+              type="button"
+              className={snippetTab === 'curl' ? '' : 'secondary'}
+              onClick={() => setSnippetTab('curl')}
+            >
+              cURL
+            </button>
+            <button
+              type="button"
+              className={snippetTab === 'node' ? '' : 'secondary'}
+              onClick={() => setSnippetTab('node')}
+            >
+              Node.js / Next.js
+            </button>
+            <button
+              type="button"
+              className={snippetTab === 'php' ? '' : 'secondary'}
+              onClick={() => setSnippetTab('php')}
+            >
+              PHP (Hostinger)
+            </button>
+            <button type="button" className="secondary" onClick={() => void copySnippet()}>
+              {copied ? 'Copied!' : 'Copy'}
+            </button>
+          </div>
+        </div>
+        <pre
+          className="mono"
+          style={{
+            margin: 0,
+            padding: 14,
+            overflowX: 'auto',
+            borderRadius: 8,
+            background: 'rgba(0,0,0,0.28)',
+            border: '1px solid rgba(255,255,255,0.1)',
+            fontSize: 12.5,
+            lineHeight: 1.5,
+          }}
+        >
+          {snippets[snippetTab]}
+        </pre>
       </div>
     </>
   );

@@ -129,13 +129,13 @@ export class PublicApiController {
   async sendSms(
     @CurrentOrganizationId() orgId: string,
     @CurrentApiKey() apiKey: ApiKeyCtx,
-    @Body() body: { to: string; message: string; idempotencyKey: string; preferredDeviceId?: string },
+    @Body() body: { to: string; message: string; simSlot?: number; idempotencyKey?: string; preferredDeviceId?: string },
   ) {
     const created = await this.messages.create({
       organizationId: orgId,
       to: body.to,
       body: body.message,
-      idempotencyKey: body.idempotencyKey,
+      idempotencyKey: body.idempotencyKey ?? null,
       preferredDeviceId: body.preferredDeviceId ?? null,
       createdByApiKeyId: apiKey.id,
     });

@@ -1,4 +1,6 @@
-# ALO Gateway Platform (Independent Cloud Backend)
+> **DEPRECATED / ARCHIVED:** Do not deploy this directory. The single canonical standalone backend is **`platform/`** (NestJS + Prisma + PostgreSQL + BullMQ + Redis + Next.js). See [`DEPRECATED.md`](./DEPRECATED.md), `platform/README.md`, and `QUICKSTART_INTEGRATION.md`.
+
+# ALO Gateway Platform (Legacy Prototype — Deprecated)
 
 Standalone, zero-dependency Node.js (>=20) cloud platform implementing the ALO Gateway API contract, PostgreSQL production schema (all 28 entities), Docker Compose stack (`nginx`, `api`, `worker`, `postgres`, `redis`), Customer & Super Admin dashboards, Cloud API keys, single-use QR pairing, atomic SMS job claiming, STOP/START/HELP suppression enforcement, HMAC-SHA256 webhooks, and protected owner contact bootstrap.
 

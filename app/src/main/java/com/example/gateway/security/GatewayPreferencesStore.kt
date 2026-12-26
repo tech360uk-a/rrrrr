@@ -51,16 +51,16 @@ enum class BackendPlatformMode(
     val defaultEnrollmentPath: String
 ) {
     INDEPENDENT_PLATFORM(
-        label = "Independent Platform (/api/v1)",
-        defaultHealthPath = "/api/v1/health",
+        label = "Standalone Platform (platform/)",
+        defaultHealthPath = "/health",
         defaultPairingClaimPath = "/api/v1/pairing-sessions/claim",
-        defaultEnrollmentPath = "/api/devices/enroll"
+        defaultEnrollmentPath = "/api/internal/communication/devices/enroll"
     ),
     ALO_CLUSTER(
-        label = "ALO Labs Cluster",
+        label = "ALO Communication API (/api/communication/v1)",
         defaultHealthPath = "/api/communication/v1/health",
         defaultPairingClaimPath = "/api/v1/pairing-sessions/claim",
-        defaultEnrollmentPath = "/api/devices/enroll"
+        defaultEnrollmentPath = "/api/internal/communication/devices/enroll"
     );
 
     companion object {
@@ -71,7 +71,7 @@ enum class BackendPlatformMode(
 }
 
 data class GatewayConfig(
-    val serverBaseUrl: String = "https://alolabs.net",
+    val serverBaseUrl: String = "",
     val deviceId: String = "",
     val deviceName: String = "${Build.MANUFACTURER} ${Build.MODEL}",
     val organizationId: String = "",
@@ -90,7 +90,7 @@ data class GatewayConfig(
     val maskedSecondaryApiKey: String = "Not configured",
     val secondaryApiKeyFingerprint: String = "none",
     val authHeaderScheme: AuthHeaderScheme = AuthHeaderScheme.BEARER,
-    val authEndpointPath: String = "/api/v1/health",
+    val authEndpointPath: String = "/health",
     val lastAuthCheckAt: Long = 0L,
     val lastAuthCheckOk: Boolean? = null,
     val lastAuthCheckMessage: String? = null,
@@ -129,9 +129,9 @@ data class GatewayConfig(
     val mqttLastError: String? = null,
     val manualSimNumbers: Map<Int, String> = emptyMap(),
     val backendPlatformMode: BackendPlatformMode = BackendPlatformMode.INDEPENDENT_PLATFORM,
-    val healthEndpointPath: String = "/api/v1/health",
+    val healthEndpointPath: String = "/health",
     val pairingClaimPath: String = "/api/v1/pairing-sessions/claim",
-    val enrollmentPath: String = "/api/devices/enroll",
+    val enrollmentPath: String = "/api/internal/communication/devices/enroll",
     val lastEndpointCheckAt: Long = 0L,
     val lastEndpointCheckOk: Boolean? = null,
     val lastEndpointCheckMessage: String? = null,
@@ -219,7 +219,7 @@ class GatewayPreferencesStore(
             .getOrDefault(EnrollmentStatus.UNENROLLED)
 
         GatewayConfig(
-            serverBaseUrl = prefs[Keys.SERVER_BASE_URL] ?: "https://alolabs.net",
+            serverBaseUrl = prefs[Keys.SERVER_BASE_URL].orEmpty(),
             deviceId = prefs[Keys.DEVICE_ID].orEmpty(),
             deviceName = prefs[Keys.DEVICE_NAME] ?: "${Build.MANUFACTURER} ${Build.MODEL}",
             organizationId = prefs[Keys.ORGANIZATION_ID].orEmpty(),
@@ -238,7 +238,7 @@ class GatewayPreferencesStore(
             maskedSecondaryApiKey = crypto.maskCredential(rawSecondaryKey),
             secondaryApiKeyFingerprint = crypto.sha256Prefix(rawSecondaryKey),
             authHeaderScheme = authScheme,
-            authEndpointPath = prefs[Keys.AUTH_ENDPOINT_PATH] ?: "/api/v1/health",
+            authEndpointPath = prefs[Keys.AUTH_ENDPOINT_PATH] ?: "/health",
             lastAuthCheckAt = prefs[Keys.LAST_AUTH_CHECK_AT] ?: 0L,
             lastAuthCheckOk = prefs[Keys.LAST_AUTH_CHECK_OK],
             lastAuthCheckMessage = prefs[Keys.LAST_AUTH_CHECK_MSG],
@@ -276,9 +276,9 @@ class GatewayPreferencesStore(
             mqttLastError = prefs[Keys.MQTT_LAST_ERROR],
             manualSimNumbers = parsedManualSims,
             backendPlatformMode = BackendPlatformMode.fromStored(prefs[Keys.BACKEND_PLATFORM_MODE]),
-            healthEndpointPath = prefs[Keys.HEALTH_ENDPOINT_PATH] ?: "/api/v1/health",
+            healthEndpointPath = prefs[Keys.HEALTH_ENDPOINT_PATH] ?: "/health",
             pairingClaimPath = prefs[Keys.PAIRING_CLAIM_PATH] ?: "/api/v1/pairing-sessions/claim",
-            enrollmentPath = prefs[Keys.ENROLLMENT_PATH] ?: "/api/devices/enroll",
+            enrollmentPath = prefs[Keys.ENROLLMENT_PATH] ?: "/api/internal/communication/devices/enroll",
             lastEndpointCheckAt = prefs[Keys.LAST_ENDPOINT_CHECK_AT] ?: 0L,
             lastEndpointCheckOk = prefs[Keys.LAST_ENDPOINT_CHECK_OK],
             lastEndpointCheckMessage = prefs[Keys.LAST_ENDPOINT_CHECK_MSG],
@@ -526,7 +526,7 @@ class GatewayPreferencesStore(
     ) {
         context.gatewayDataStore.edit { prefs ->
             val cleanUrl = serverBaseUrl.trim().trimEnd('/')
-            val previousUrl = (prefs[Keys.SERVER_BASE_URL] ?: "https://alolabs.net").trim().trimEnd('/')
+            val previousUrl = prefs[Keys.SERVER_BASE_URL].orEmpty().trim().trimEnd('/')
             prefs[Keys.SERVER_BASE_URL] = cleanUrl
             prefs[Keys.BACKEND_PLATFORM_MODE] = platformMode.name
             val normHealth = normalizePath(healthEndpointPath, platformMode.defaultHealthPath)

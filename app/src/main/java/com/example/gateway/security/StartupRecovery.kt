@@ -62,9 +62,8 @@ internal suspend fun runStartupRecoverySteps(
     val failed = mutableListOf<String>()
     for ((name, step) in steps) {
         var succeeded = false
-        var lastError: Throwable? = null
         for (attempt in 1..maxAttempts) {
-            try {
+            val attemptError: Throwable = try {
                 val finished = withTimeoutOrNull(perStepTimeoutMs) {
                     step()
                     true
@@ -73,15 +72,13 @@ internal suspend fun runStartupRecoverySteps(
                     succeeded = true
                     break
                 }
-                lastError = IllegalStateException(
-                    "step '$name' exceeded ${perStepTimeoutMs}ms"
-                )
+                IllegalStateException("step '$name' exceeded ${perStepTimeoutMs}ms")
             } catch (ex: kotlinx.coroutines.CancellationException) {
                 throw ex
             } catch (ex: Exception) {
-                lastError = ex
+                ex
             }
-            onStepFailed(name, attempt, lastError ?: IllegalStateException("unknown failure"))
+            onStepFailed(name, attempt, attemptError)
             if (attempt < maxAttempts) delay(retryDelayMs)
         }
         if (!succeeded) failed += name

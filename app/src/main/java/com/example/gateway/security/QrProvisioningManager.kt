@@ -8,8 +8,8 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 
 enum class PairingProtocolMode(val label: String) {
-    CLUSTER_ENROLL("ALO Cluster (/devices/enroll)"),
-    PLATFORM_PAIRING("Independent Platform (/api/v1/pairing-sessions/claim)")
+    CLUSTER_ENROLL("Standalone Platform (/api/internal/communication/devices/enroll)"),
+    PLATFORM_PAIRING("Legacy Pairing Claim (/api/v1/pairing-sessions/claim)")
 }
 
 data class ClusterProvisioningPayload(
@@ -203,9 +203,8 @@ object QrProvisioningManager {
             return QrParseResult.Error("Enrollment/pairing token is missing or too short (minimum 8 characters).")
         }
         val pairingMode = when {
-            explicitMode == "platform" || explicitMode == "pairing" -> PairingProtocolMode.PLATFORM_PAIRING
+            explicitMode == "legacy" || explicitMode == "platform_claim" || explicitMode == "platform" || explicitMode == "pairing" -> PairingProtocolMode.PLATFORM_PAIRING
             explicitMode == "cluster" || explicitMode == "enroll" -> PairingProtocolMode.CLUSTER_ENROLL
-            enrollmentToken.startsWith("alo_pair_", ignoreCase = true) -> PairingProtocolMode.PLATFORM_PAIRING
             else -> PairingProtocolMode.CLUSTER_ENROLL
         }
         return QrParseResult.Success(

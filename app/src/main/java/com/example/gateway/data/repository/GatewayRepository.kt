@@ -136,7 +136,7 @@ class GatewayRepository(
     ): OperationOutcome<String> {
         val cleanUrl = serverBaseUrl.trim().trimEnd('/')
         if (!cleanUrl.startsWith("https://")) {
-            return OperationOutcome.Failure("Server URL must use HTTPS (e.g., https://alolabs.net).")
+            return OperationOutcome.Failure("Server URL must use HTTPS (e.g., https://gateway.example.com).")
         }
         if (enrollmentToken.isBlank()) {
             return OperationOutcome.Failure("Enrollment token cannot be empty.")
@@ -173,16 +173,23 @@ class GatewayRepository(
                     expiresAt = body.tokenExpiresAt ?: 0L,
                     status = EnrollmentStatus.ACTIVE
                 )
-                body.policy?.let { policy ->
-                    val current = prefsStore.configFlow.first()
-                    prefsStore.updateServerSettings(
-                        baseUrl = cleanUrl,
-                        deviceName = deviceName.ifBlank { current.deviceName },
-                        pollIntervalSec = policy.pollingIntervalSeconds ?: current.pollingIntervalSeconds,
-                        heartbeatIntervalSec = policy.heartbeatIntervalSeconds ?: current.heartbeatIntervalSeconds,
-                        maxPerMinute = policy.maxMessagesPerMinute ?: current.maxMessagesPerMinute,
-                        maxPerHour = policy.maxMessagesPerHour ?: current.maxMessagesPerHour,
-                        forwardInbound = current.forwardInboundSms
+                val current = prefsStore.configFlow.first()
+                val policy = body.policy
+                prefsStore.updateServerSettings(
+                    baseUrl = cleanUrl,
+                    deviceName = deviceName.ifBlank { current.deviceName },
+                    pollIntervalSec = policy?.pollingIntervalSeconds ?: current.pollingIntervalSeconds,
+                    heartbeatIntervalSec = policy?.heartbeatIntervalSeconds ?: current.heartbeatIntervalSeconds,
+                    maxPerMinute = policy?.maxMessagesPerMinute ?: current.maxMessagesPerMinute,
+                    maxPerHour = policy?.maxMessagesPerHour ?: current.maxMessagesPerHour,
+                    forwardInbound = current.forwardInboundSms
+                )
+                if (body.deviceSecret.isNullOrBlank()) {
+                    logAudit(
+                        category = "ENROLLMENT",
+                        severity = AuditSeverity.WARN,
+                        title = "Enrollment missing HMAC secret",
+                        detail = "Server $cleanUrl issued a deviceToken without deviceSecret; heartbeats require HMAC-SHA256."
                     )
                 }
                 logAudit(
@@ -353,16 +360,24 @@ class GatewayRepository(
 
     suspend fun sendHeartbeat(): OperationOutcome<Int> {
         val config = prefsStore.configFlow.first()
+        if (config.serverBaseUrl.isBlank()) {
+            prefsStore.recordHeartbeatResult(false, "Backend URL not configured")
+            return OperationOutcome.Failure("Backend URL not configured. Scan a pairing QR code or set your HTTPS gateway URL.")
+        }
         val token = prefsStore.getDecryptedDeviceToken()
         if (token.isBlank()) {
             prefsStore.recordHeartbeatResult(false, "Device not enrolled")
             return OperationOutcome.Failure("Device not enrolled.")
         }
+        val secret = prefsStore.getDecryptedDeviceSecret()
+        if (secret.isBlank()) {
+            prefsStore.recordHeartbeatResult(false, "Device HMAC secret missing — re-pair device via QR")
+            return OperationOutcome.Failure("Device HMAC secret missing. Re-pair this device using a fresh QR code from your dashboard.")
+        }
         val snapshot = telemetryCollector.captureAndSyncSimConfigs()
         val simConfigs = database.simConfigDao().getAllSync()
         val queueDepth = database.smsJobDao().observeQueueDepth().first()
         val now = System.currentTimeMillis()
-        val secret = prefsStore.getDecryptedDeviceSecret()
         val signature = crypto.computeHmacSha256(secret, "${config.deviceId}:$now:heartbeat")
 
         return runCatching {
@@ -1152,8 +1167,9 @@ class GatewayRepository(
     }
 
     /**
-     * Claims a short-lived, single-use QR pairing token issued by the independent
-     * `alo-gateway-platform` backend (`POST /api/v1/pairing-sessions/claim`).
+     * Claims a short-lived, single-use QR pairing token via the legacy
+     * `/api/v1/pairing-sessions/claim` endpoint (archived `alo-gateway-platform`).
+     * The canonical `platform/` backend uses [enrollDevice] (`/api/internal/communication/devices/enroll`).
      * Never logs raw pairing tokens or issued device tokens.
      */
     suspend fun claimPlatformPairingSession(
@@ -1194,6 +1210,7 @@ class GatewayRepository(
                 val rawBody = res.body?.string().orEmpty()
                 val json = runCatching { JSONObject(rawBody) }.getOrNull()
                 val issuedToken = json?.optString("deviceToken").orEmpty()
+                val issuedSecret = json?.optString("deviceSecret").orEmpty()
                 val deviceObj = json?.optJSONObject("device")
                 val deviceId = deviceObj?.optString("id").orEmpty().ifBlank { prefsStore.ensureDeviceId() }
                 val orgId = deviceObj?.optString("organizationId").orEmpty()
@@ -1211,7 +1228,7 @@ class GatewayRepository(
                         deviceId = deviceId,
                         organizationId = orgId,
                         deviceToken = issuedToken,
-                        deviceSecret = "",
+                        deviceSecret = issuedSecret,
                         expiresAt = 0L,
                         status = EnrollmentStatus.ACTIVE
                     )

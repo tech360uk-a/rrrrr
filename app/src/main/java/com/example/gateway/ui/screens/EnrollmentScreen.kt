@@ -485,14 +485,14 @@ fun EnrollmentScreen(
                                         )
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             FilterChip(
-                                                selected = parsedMode == PairingProtocolMode.PLATFORM_PAIRING,
-                                                onClick = { parsedModeName = PairingProtocolMode.PLATFORM_PAIRING.name },
-                                                label = { Text("Platform Claim") }
-                                            )
-                                            FilterChip(
                                                 selected = parsedMode == PairingProtocolMode.CLUSTER_ENROLL,
                                                 onClick = { parsedModeName = PairingProtocolMode.CLUSTER_ENROLL.name },
-                                                label = { Text("Cluster Enroll") }
+                                                label = { Text("Platform Enroll") }
+                                            )
+                                            FilterChip(
+                                                selected = parsedMode == PairingProtocolMode.PLATFORM_PAIRING,
+                                                onClick = { parsedModeName = PairingProtocolMode.PLATFORM_PAIRING.name },
+                                                label = { Text("Legacy Claim") }
                                             )
                                         }
                                         Button(
@@ -511,9 +511,9 @@ fun EnrollmentScreen(
                                         ) {
                                             Text(
                                                 if (parsedMode == PairingProtocolMode.PLATFORM_PAIRING) {
-                                                    "Pair Device with Cloud Backend"
+                                                    "Pair via Legacy Claim Endpoint"
                                                 } else {
-                                                    "Bind Node to ALO Cluster"
+                                                    "Pair Device with Platform"
                                                 }
                                             )
                                         }

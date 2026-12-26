@@ -27,7 +27,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.util.concurrent.TimeUnit
 import javax.crypto.spec.SecretKeySpec
-import javax.net.ssl.X509TrustManager
 
 /**
  * Regression tests for the webhook double-record defect: one attempt must create
@@ -65,7 +64,7 @@ class WebhookDispatcherRobolectricTest {
             .addTrustedCertificate(held.certificate)
             .build()
         testClient = OkHttpClient.Builder()
-            .sslSocketFactory(trust.sslSocketFactory(), trust.trustManager as X509TrustManager)
+            .sslSocketFactory(trust.sslSocketFactory(), trust.trustManager)
             .hostnameVerifier { _, _ -> true }
             .connectTimeout(2, TimeUnit.SECONDS)
             .readTimeout(300, TimeUnit.MILLISECONDS)

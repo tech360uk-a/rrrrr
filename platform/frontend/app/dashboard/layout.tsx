@@ -12,6 +12,7 @@ const NAV = [
   { href: '/dashboard/messages/new', label: 'Send SMS' },
   { href: '/dashboard/messages', label: 'Message history' },
   { href: '/dashboard/inbox', label: 'Incoming SMS' },
+  { href: '/dashboard/sandbox', label: 'SMS sandbox' },
   { href: '/dashboard/campaigns', label: 'Campaigns' },
   { href: '/dashboard/contacts', label: 'Contacts' },
   { href: '/dashboard/groups', label: 'Groups' },

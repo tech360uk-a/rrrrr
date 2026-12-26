@@ -4,6 +4,7 @@ import { Suspense, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { apiGet, apiPost } from '@/lib/api';
+import { downloadCsv } from '@/lib/csv';
 import { ErrorBox, formatTime, statusBadge } from '@/lib/ui';
 
 function HistoryInner() {
@@ -41,6 +42,29 @@ function HistoryInner() {
     }
   }
 
+  function exportCsv() {
+    const stamp = new Date().toISOString().slice(0, 10);
+    downloadCsv(
+      `alo-message-history-${stamp}.csv`,
+      ['ID', 'To', 'Body', 'Status', 'Device', 'Segments', 'CreatedAt', 'SubmittedAt', 'SentAt', 'DeliveredAt', 'FailedAt', 'ErrorCode', 'ErrorMessage'],
+      rows.map((m) => [
+        m.id,
+        m.to,
+        m.body,
+        m.status,
+        m.device?.name ?? m.assignedDeviceId ?? '',
+        m.segmentCount,
+        m.createdAt ?? '',
+        m.submittedAt ?? '',
+        m.sentAt ?? '',
+        m.deliveredAt ?? '',
+        m.failedAt ?? '',
+        m.errorCode ?? '',
+        m.errorMessage ?? '',
+      ]),
+    );
+  }
+
   return (
     <>
       <h2>Message history</h2>
@@ -62,6 +86,7 @@ function HistoryInner() {
             style={{ width: 240 }}
           />
           <button className="secondary" onClick={() => void load()}>Refresh</button>
+          <button className="secondary" disabled={rows.length === 0} onClick={exportCsv}>Export CSV</button>
           <div className="spacer" />
           <button className="danger" disabled={selected.size === 0} onClick={() => void cancelSelected()}>
             Cancel selected queued ({selected.size})

@@ -26,7 +26,9 @@ import com.example.gateway.otp.FreeSmtpClient
 import com.example.gateway.otp.ZeroCostOtpRouter
 import com.example.gateway.security.AuthHeaderScheme
 import com.example.gateway.security.E2eeCipher
+import com.example.gateway.security.GatewayConfig
 import com.example.gateway.security.KeystoreCryptoManager
+import com.example.gateway.security.PairingProtocolMode
 import com.example.gateway.security.SlidingWindowRateLimiter
 import com.example.gateway.security.runStartupRecoverySteps
 import com.example.gateway.security.QrCodeEncoder
@@ -926,5 +928,20 @@ class GatewayCoreUnitTest {
             }
         assertTrue("Protected owner phone number found in client source/resources: $violations", violations.isEmpty())
 
+    }
+
+    @Test
+    fun `standalone platform config has no hardcoded alolabs fallback and routes qr to devices enroll`() {
+        val defaultConfig = GatewayConfig()
+        assertEquals("", defaultConfig.serverBaseUrl)
+        assertEquals("/health", defaultConfig.healthEndpointPath)
+        assertEquals("/api/internal/communication/devices/enroll", defaultConfig.enrollmentPath)
+
+        val platformQrJson = """{"clusterUrl":"https://gateway.example.com","enrollmentToken":"alo_pair_9876543210","organizationId":"org_1","deviceName":"Desk Phone"}"""
+        val parsed = QrProvisioningManager.parseClusterProvisioningPayload(platformQrJson)
+        assertTrue(parsed is QrParseResult.Success)
+        val payload = (parsed as QrParseResult.Success).payload
+        assertEquals("https://gateway.example.com", payload.clusterUrl)
+        assertEquals(PairingProtocolMode.CLUSTER_ENROLL, payload.pairingMode)
     }
 }

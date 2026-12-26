@@ -61,6 +61,8 @@ services:
       redis:
         condition: service_healthy
     command: ["node", "dist/worker.js"]
+    healthcheck:
+      disable: true
     networks: [alo_net]
 
   frontend:
@@ -68,7 +70,9 @@ services:
     restart: unless-stopped
     environment:
       NODE_ENV: production
-    depends_on: [backend]
+    depends_on:
+      backend:
+        condition: service_healthy
     networks: [alo_net]
 
   nginx:
@@ -82,7 +86,11 @@ services:
     volumes:
       - ./nginx/templates:/etc/nginx/templates:ro
       - certs:/etc/letsencrypt:ro
-    depends_on: [backend, frontend]
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_started
     networks: [alo_net]
 
 volumes:

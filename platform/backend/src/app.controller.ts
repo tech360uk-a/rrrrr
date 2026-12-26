@@ -22,8 +22,10 @@ export class AppController {
     }
     const redis = (await this.queues.ping()) ? 'UP' : 'DOWN';
     return {
-      ok: database === 'UP',
+      ok: database === 'UP' && redis === 'UP',
       status: database === 'UP' && redis === 'UP' ? 'UP' : 'DEGRADED',
+      db: database === 'UP' ? 'ok' : 'down',
+      redis: redis === 'UP' ? 'ok' : 'down',
       version: '1.0.0',
       services: { database, redis },
       timestamp: new Date().toISOString(),

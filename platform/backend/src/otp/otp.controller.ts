@@ -12,11 +12,11 @@ export class PublicOtpController {
   @Post('otp/send')
   send(
     @CurrentOrganizationId() orgId: string,
-    @Body() body: { recipient: string; channel?: string; length?: number },
+    @Body() body: { to?: string; recipient?: string; channel?: string; length?: number; purpose?: string },
   ) {
     return this.otp.send({
       organizationId: orgId,
-      recipient: body.recipient,
+      recipient: body.to ?? body.recipient ?? '',
       channel: body.channel,
       length: body.length,
       actorType: 'API_KEY',
@@ -27,11 +27,11 @@ export class PublicOtpController {
   @Post('otp/verify')
   verify(
     @CurrentOrganizationId() orgId: string,
-    @Body() body: { recipient: string; code: string; channel?: string },
+    @Body() body: { to?: string; recipient?: string; code: string; channel?: string; purpose?: string },
   ) {
     return this.otp.verify({
       organizationId: orgId,
-      recipient: body.recipient,
+      recipient: body.to ?? body.recipient ?? '',
       code: body.code,
       channel: body.channel,
       actorType: 'API_KEY',

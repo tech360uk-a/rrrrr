@@ -1,9 +1,9 @@
 # Production status & task register
 
-_Last updated: 2026-12-25 (branch `arena/a9b6bb25-rrrrr`, base `2681d95`)._
+_Last updated: 2026-12-26 (standalone `platform/` handover directive; `alo-gateway-platform/` marked deprecated)._
 
 This is the live register for the master execution directive. **No gate below
-is claimed PASS without evidence.** Final state remains
+is claimed PASS without executed evidence.** Final state remains
 **BLOCKED — NOT PRODUCTION-READY** until every mandatory gate has real
 build/test/deployment/device evidence.
 
@@ -11,15 +11,15 @@ build/test/deployment/device evidence.
 
 | Gate | State | Evidence / blocker |
 |---|---|---|
-| SOURCE IMPLEMENTED | PARTIAL | Android Phase 0/1 hardening + full platform source (backend, frontend, compose, nginx) written. Android changes are **static-review only** in this sandbox (no JDK/Android SDK) — first CI compile is still pending. |
-| AUTOMATED TESTS PASSED | PARTIAL | Backend: `tsc` clean, `nest build` OK, Jest 10/10 pass (local run). Frontend: `next build` OK (29 routes). Android: new/expanded tests written (webhook MockWebServer, repository core, auth-throttle socket, limiter/E2EE/URL/startup-recovery units) but **not compiled/run here** — CI must run `./gradlew testDebugUnitTest` + lint + `assembleRelease`. |
-| CLOUD DEPLOYMENT VERIFIED | BLOCKED | No Docker/PostgreSQL/Redis in this sandbox. Owner must run `platform/` stack on staging with a real domain + Let's Encrypt cert, then record `/health` + enroll/poll evidence. |
-| ANDROID HARDWARE VERIFIED | BLOCKED | Needs a physical Android device with the release/debug APK installed. |
-| PHYSICAL SIM SMS VERIFIED | BLOCKED | Needs a real SIM + device on the staging backend; end-to-end send + delivery report + incoming SMS + STOP suppression cycle. |
-| OWNER CONTACTS VERIFIED | NOT_STARTED | Bootstrap via protected server env (`OWNER_PHONES`) on the deployed backend only, then the two-person/OTP procedure in `docs/OWNER_VERIFICATION_PROCEDURE.md` (to be executed by the owner; nothing is hardcoded). |
-| SECURITY REVIEW PASSED | PARTIAL | Code-level hardening done (see below). Requires CI secret-scan/ShellCheck/lint results + a staging penetration pass before PASS. |
-| BACKUP RESTORE VERIFIED | BLOCKED | Scripts written (`deploy/ubuntu/backup-platform.sh`, `restore-platform.sh`); isolated restore test must be executed against staging PostgreSQL and evidence recorded. |
-| PRODUCTION RELEASE PUBLISHED | BLOCKED | Requires owner keystore in CI secrets (`ANDROID_KEYSTORE_BASE64`) — see `docs/RELEASING.md`. Unsigned CI APK/AAB is validation-only. |
+| SOURCE IMPLEMENTED | DONE (LOCAL) | `platform/` Prisma Alpine `binaryTargets` (`linux-musl-openssl-3.0.x`), Node `HEALTHCHECK`, worker healthcheck disabled, `/health` returns `db: ok` / `redis: ok`, `alo-gateway-platform/` archived (`DEPRECATED.md`), Android removed `https://alolabs.net` fallback + routes QR pairing to `/devices/enroll` (issues `deviceSecret` for HMAC heartbeat), API key snippets (cURL/Node/PHP), SMS sandbox simulator (`SIMULATED`), CSV export (formula-safe), `QUICKSTART_INTEGRATION.md`. |
+| AUTOMATED TESTS PASSED | PARTIAL | Android: `compile_applet` + unit tests executed locally (see bottom). `platform/` backend/frontend: source updated; `npm install` / Docker rebuild not available in this sandbox — run in CI and on `alo-server-lap`. |
+| CLOUD DEPLOYMENT VERIFIED | BLOCKED | Needs live Ubuntu (`alo-server-lap`) execution: push to `main`, `docker compose up -d --build`, `prisma migrate deploy`, `prisma:seed`, and `GET /health` returning HTTP 200 with `db: ok` & `redis: ok`. |
+| ANDROID HARDWARE VERIFIED | BLOCKED | Needs a physical Android device with updated APK installed, permissions granted, QR paired to `platform/`, and **Send Heartbeat** returning **HTTP 200**. |
+| PHYSICAL SIM SMS VERIFIED | BLOCKED | Needs one verified E2E run on a real SIM: create API Key → `POST /api/communication/v1/sms/send` → `SENDING → SENT → DELIVERED` → signed webhook received. (Dashboard **SMS sandbox** is `SIMULATED` only and never counts as carrier proof.) |
+| OWNER CONTACTS VERIFIED | NOT_STARTED | Bootstrap via protected server env (`OWNER_PHONES`) on the deployed backend only, then execute `docs/OWNER_VERIFICATION_PROCEDURE.md` (no owner phone numbers hardcoded). |
+| SECURITY REVIEW PASSED | PARTIAL | Code-level hardening + CSV formula-injection neutralization + strict HTTPS validation + no default `alolabs.net` fallback. Pending live CI secret-scan/ShellCheck/lint + staging check. |
+| BACKUP RESTORE VERIFIED | BLOCKED | Scripts written (`deploy/ubuntu/backup-platform.sh`, `restore-platform.sh`); execute isolated restore test against staging PostgreSQL and record evidence. |
+| PRODUCTION RELEASE PUBLISHED | BLOCKED | Requires GitHub push + owner keystore in CI secrets (`ANDROID_KEYSTORE_BASE64`) — see `docs/RELEASING.md`. |
 
 ## Done (this branch)
 
